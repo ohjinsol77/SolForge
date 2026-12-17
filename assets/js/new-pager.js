@@ -38,7 +38,7 @@
   function cleanupStorage() {
     const timestamp = now();
     const active = [];
-    const archived = read(KEYS.archive, []);
+    const archived = read(KEYS.archive, []).filter((message) => timestamp - message.createdAt <= MAX_MESSAGE_AGE);
     for (const message of read(KEYS.messages, [])) {
       const age = timestamp - message.createdAt;
       if (age > MAX_MESSAGE_AGE) {
@@ -158,7 +158,8 @@
 
   function appendToComposer(value) {
     const input = $("#messageInput");
-    const next = `${input.value}${value}`.slice(0, 80);
+    const next = `${input.value}${value}`;
+    if (next.length > 80) return;
     if (!MESSAGE_PATTERN.test(next)) return;
     input.value = next;
     $("#messageCounter").textContent = `${next.length} / 80`;
@@ -228,9 +229,14 @@
     document.querySelectorAll(".pager-keypad [data-key]").forEach((button) => button.addEventListener("click", () => appendToComposer(button.dataset.key)));
     document.querySelector("[data-action=space]").addEventListener("click", () => appendToComposer(" "));
     document.querySelector("[data-action=backspace]").addEventListener("click", () => {
-      const input = $("#messageInput"); input.value = input.value.slice(0, -1); $("#messageCounter").textContent = `${input.value.length} / 80`;
+      const input = $("#messageInput");
+      const segments = typeof Intl.Segmenter === "function"
+        ? Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(input.value), (part) => part.segment)
+        : Array.from(input.value);
+      segments.pop();
+      input.value = segments.join("");
+      $("#messageCounter").textContent = `${input.value.length} / 80`;
     });
-    $("#messageInput").addEventListener("keydown", (event) => event.preventDefault());
     $("#messageInput").addEventListener("beforeinput", (event) => event.preventDefault());
     document.querySelectorAll(".dictionary-list [data-code]").forEach((button) => button.addEventListener("click", () => appendToComposer(button.dataset.code)));
   }
@@ -238,7 +244,7 @@
   function init() {
     profile = loadProfile();
     const hasSavedProfile = Boolean(profile);
-    messages = read(KEYS.messages, []);
+    cleanupStorage();
     setProfilePreview();
     initializeEmojiPicker();
     bind();

@@ -1,16 +1,25 @@
 const fs = require("fs");
 const path = require("path");
 const { test, expect } = require("@playwright/test");
+const { generatedToolRecords, loadToolCatalog } = require("../scripts/build-tool-pages");
 
 const ROOT = path.resolve(__dirname, "..");
 const BASE_URL = process.env.SOLFORGE_TEST_URL || "http://localhost:4173";
 
+test.beforeEach(async ({ page }) => {
+  await page.route("https://ads-partners.coupang.com/g.js", (route) => route.fulfill({
+    contentType: "application/javascript",
+    body: "window.PartnersCoupang = { G: class {} };"
+  }));
+});
+
 function focusedToolFiles(lang) {
   const directory = path.join(ROOT, "dist", lang, "tools");
-  return fs.readdirSync(directory)
-    .filter((file) => file.endsWith(".html"))
-    .filter((file) => /<body\b[^>]*\bdata-page-tool="/i.test(fs.readFileSync(path.join(directory, file), "utf8")))
-    .sort();
+  return generatedToolRecords(loadToolCatalog(lang)).map((tool) => {
+    const file = `${tool.slug}.html`;
+    expect(fs.existsSync(path.join(directory, file)), `${lang}/${file}`).toBe(true);
+    return file;
+  }).sort();
 }
 
 function listenForRuntimeErrors(page, current) {
@@ -28,13 +37,48 @@ function listenForRuntimeErrors(page, current) {
 test.describe.configure({ mode: "parallel" });
 
 for (const lang of ["ko", "en"]) {
+  test(`pager ${lang} preserves emoji and keyboard navigation`, async ({ page }) => {
+    await page.goto(`${BASE_URL}/${lang}/tools/new-pager.html`);
+    await page.locator("#pagerNickname").fill("Tester");
+    await page.locator('#pagerProfileForm button[type="submit"]').click();
+    const input = page.locator("#messageInput");
+    await input.focus();
+    await page.keyboard.press("Tab");
+    await expect(input).not.toBeFocused();
+    await page.locator("#emojiToggle").click();
+    await page.locator('#emojiPicker button[aria-label="❤️"]').click();
+    await expect(input).toHaveValue("❤️");
+    await page.locator('[data-action="backspace"]').click();
+    await expect(input).toHaveValue("");
+    await expect(page.locator("#messageCounter")).toHaveText("0 / 80");
+
+    // A two-code-unit emoji must not be truncated at the 80-unit boundary.
+    await input.evaluate((element) => { element.value = "1".repeat(79); });
+    await page.locator('#emojiPicker button[aria-label="😀"]').click();
+    await expect(input).toHaveValue("1".repeat(79));
+    await page.locator('.pager-keypad [data-key="1"]').click();
+    await expect(input).toHaveValue("1".repeat(80));
+    await expect(page.locator("#messageCounter")).toHaveText("80 / 80");
+
+    await page.evaluate(() => {
+      const message = { id: "expired", senderId: "SYSTEM", senderName: "SYSTEM", recipientId: "ALL", body: "EXPIRED_MESSAGE", createdAt: Date.now() - 3 * 86400000, system: true };
+      localStorage.setItem("solforge.new-pager.messages.v1", JSON.stringify([message]));
+      localStorage.setItem("solforge.new-pager.archive.v1", JSON.stringify([message]));
+    });
+    await page.reload();
+    await expect(page.locator("#messageStream")).not.toContainText("EXPIRED_MESSAGE");
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem("solforge.new-pager.archive.v1")))).toEqual([]);
+  });
+}
+
+for (const lang of ["ko", "en"]) {
   test(`all focused ${lang} tools initialize without runtime errors`, async ({ page }) => {
     test.setTimeout(240000);
     const current = { slug: "" };
     const errors = listenForRuntimeErrors(page, current);
     await page.route(/pagead2\.googlesyndication\.com|googleads\.g\.doubleclick\.net/, (route) => route.abort());
     const files = focusedToolFiles(lang);
-    expect(files).toHaveLength(136);
+    expect(files.length).toBeGreaterThan(0);
     for (const file of files) {
       current.slug = `${lang}/${file}`;
       const response = await page.goto(`${BASE_URL}/${lang}/tools/${file}`, { waitUntil: "domcontentloaded" });
@@ -79,7 +123,14 @@ const standaloneToolRoutes = [
   "tools/korea-stocks.html",
   "tools/global-stocks.html",
   "tools/crypto-sentiment.html",
-  "tools/mapleland-boss-timer.html"
+  "tools/mapleland-boss-timer.html",
+  "tools/zeus-boss-timer.html",
+  "tools/arena-leaderboard.html",
+  "tools/birthday-celebrities.html",
+  "tools/new-pager.html",
+  "tools/google-timeline.html",
+  "tools/grand-koleos-touch-keyboard.html",
+  "tools/mysql-parameter-compare.html"
 ];
 
 test("all standalone tools load in Korean and English without runtime errors", async ({ page }) => {
