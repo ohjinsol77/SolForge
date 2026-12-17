@@ -79,3 +79,85 @@ for (const lang of ["ko", "en"]) {
     }
   });
 }
+
+for (const lang of ["ko", "en"]) {
+  test("file conversion, dates and exchange fallback " + lang, async ({ page }) => {
+    test.setTimeout(90000);
+    const open = slug => page.goto(base + "/" + lang + "/tools/" + slug + ".html");
+    const rates = Object.fromEntries("KRW USD JPY CNY GBP CAD AUD HKD SGD THB PHP IDR MYR CHF NZD".split(" ").map(code => [code, 1]));
+    rates.KRW = 1500;
+    let incomplete = false;
+    await page.route("**/*", route => {
+      const url = route.request().url();
+      if (url.startsWith("https://api.frankfurter.dev/")) {
+        return route.fulfill({ json: { base: "EUR", date: "2026-01-05", rates: incomplete ? { USD: 0 } : rates } });
+      }
+      return url.startsWith(base) || url.startsWith("blob:") ? route.continue() : route.abort();
+    });
+    await open("exchange-rates");
+    await page.selectOption("#exchangeBase", "USD");
+    await page.selectOption("#exchangeTarget", "KRW");
+    const amount = page.locator("#exchangeAmount");
+    await amount.fill("2");
+    await expect(page.locator("#exchangeConvertedAmount")).toHaveText("3,000 KRW");
+    for (const invalid of ["", "-1"]) {
+      await amount.fill(invalid);
+      await expect(page.locator("#exchangeConvertedAmount")).toHaveText("-");
+      await expect(page.locator("#exchangeCopy")).toBeDisabled();
+      expect(new URL(page.url()).searchParams.has("amount")).toBe(false);
+    }
+    await amount.fill("0");
+    await expect(page.locator("#exchangeStatus")).toHaveClass(/\bvalid\b/);
+    await expect(page.locator("#exchangeCopy")).toBeEnabled();
+    incomplete = true;
+    await page.click("#exchangeRefresh");
+    await expect(page.locator("#exchangeStatus")).toHaveClass(/invalid/);
+    await amount.fill("3");
+    await expect(page.locator("#exchangeConvertedAmount")).toHaveText("4,500 KRW");
+    await expect(page.locator("#exchangeStatus")).toHaveClass(/invalid/);
+
+    await open("age-calculator");
+    await page.fill("#lifeBirthDate", "2025-01-31");
+    await page.fill("#lifeAgeTarget", "2025-03-01");
+    expect((await page.locator("#lifeAgeResult .result-main span").innerText()).match(/\d+/g)).toEqual(["0", "1", "1"]);
+    await page.fill("#lifeBirthDate", "");
+    await expect(page.locator("#lifeAgeResult .error-result")).toBeVisible();
+    await open("anniversary");
+    await page.fill("#lifeAnniversaryCustom", "0");
+    await expect(page.locator("#lifeAnniversaryResult .error-result")).toBeVisible();
+    await open("solar-to-lunar");
+    await page.fill("#solarDateInput", "");
+    await expect(page.locator("#solarToLunarResult .error-result")).toBeVisible();
+
+    await open("checksum-tool");
+    await page.setInputFiles("#checksumFile", { name: "abc.txt", mimeType: "text/plain", buffer: Buffer.from("abc") });
+    await expect(page.locator("#checksumResult")).toContainText(/ba7816bf8f01cfea414140de5dae2223/i);
+    await page.setInputFiles("#checksumFile", []);
+    await expect(page.locator("#checksumResult")).toBeEmpty();
+
+    await open("image-tool");
+    const url = await page.evaluate(() => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 240;
+      canvas.height = 120;
+      return canvas.toDataURL();
+    });
+    await page.setInputFiles("#imageFile", { name: "test.png", mimeType: "image/png", buffer: Buffer.from(url.split(",")[1], "base64") });
+    await page.fill("#imageMaxSize", "120");
+    await page.selectOption("#imageFormat", "image/png");
+    await expect(page.locator("#imageQuality")).toBeDisabled();
+    await page.click("#processImage");
+    await expect(page.locator("#imageStats")).toContainText("120 × 60px");
+    const encoded = await page.locator("#imageDataUrl").inputValue();
+    expect(encoded).toMatch(/^data:image\/png;base64,/);
+    const bytes = await page.locator("#imageDownload").evaluate(async a => Array.from(new Uint8Array(await (await fetch(a.href)).arrayBuffer())));
+    expect(Buffer.from(bytes).toString("base64")).toBe(encoded.split(",")[1]);
+    await page.selectOption("#imageFormat", "image/jpeg");
+    await expect(page.locator("#imageResult")).toBeHidden();
+    await expect(page.locator("#imageDownload")).not.toHaveAttribute("href");
+    await expect(page.locator("#imageDataUrl")).toHaveValue("");
+    await page.fill("#imageMaxSize", "9000");
+    await page.click("#processImage");
+    await expect(page.locator("#imageMaxSize:invalid")).toHaveCount(1);
+  });
+}

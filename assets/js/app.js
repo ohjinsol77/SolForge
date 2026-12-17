@@ -1142,6 +1142,7 @@
     $("#lifeBirthDate").value = "1995-01-01";
     $("#lifeAgeTarget").value = todayInput();
     const render = () => {
+      if (!validDateFields("#lifeAgeResult", "#lifeBirthDate", "#lifeAgeTarget")) return;
       const birth = dateFromInput($("#lifeBirthDate").value);
       const target = dateFromInput($("#lifeAgeTarget").value);
       if (birth > target) {
@@ -1153,8 +1154,8 @@
       const yearAge = target.getFullYear() - birth.getFullYear();
       const zodiac = zodiacForYear(birth.getFullYear());
       const livedDays = Math.round((stripTime(target) - stripTime(birth)) / DAY_MS);
-      let nextBirthday = new Date(target.getFullYear(), birth.getMonth(), birth.getDate());
-      if (nextBirthday < stripTime(target)) nextBirthday = new Date(target.getFullYear() + 1, birth.getMonth(), birth.getDate());
+      let nextBirthday = addMonthsClamped(birth, yearAge * 12);
+      if (nextBirthday < target) nextBirthday = addMonthsClamped(birth, (yearAge + 1) * 12);
       const birthdayDiff = Math.round((stripTime(nextBirthday) - stripTime(target)) / DAY_MS);
       $("#lifeAgeResult").innerHTML = resultBlock(`만 ${age.years}세`, `${age.years}년 ${age.months}개월 ${age.days}일`, [
         ["세는 나이", `${koreanAge}세`],
@@ -1284,9 +1285,13 @@
       if (field.value && field.validity.valid &&
           (field.type !== "date" || (field.valueAsDate.getUTCFullYear() >= 100 && field.valueAsDate.getUTCFullYear() <= 9999))) continue;
       const en = document.documentElement.lang === "en";
+      if (field.min && field.max) {
+        $(result).innerHTML = errorResult(en ? `Enter a date from ${field.min} to ${field.max}.` : `${field.min}부터 ${field.max} 사이의 날짜를 입력하세요.`);
+        return false;
+      }
       $(result).innerHTML = errorResult(field.type === "date"
         ? (en ? "Enter a date between years 0100 and 9999." : "0100년부터 9999년 사이의 날짜를 입력하세요.")
-        : (en ? "Enter a whole number of zero or more." : "0 이상의 정수를 입력하세요."));
+        : (en ? `Enter an integer of at least ${field.min}.` : `${field.min} 이상의 정수를 입력하세요.`));
       return false;
     }
     return true;
@@ -1420,8 +1425,14 @@
     const form = $("#lifeAnniversaryForm");
     $("#lifeAnniversaryStart").value = todayInput();
     const render = () => {
+      if (!validDateFields("#lifeAnniversaryResult", "#lifeAnniversaryStart", "#lifeAnniversaryCustom")) return;
       const start = dateFromInput($("#lifeAnniversaryStart").value);
-      const custom = Math.max(1, numberValue($("#lifeAnniversaryCustom").value));
+      const custom = $("#lifeAnniversaryCustom").valueAsNumber;
+      const last = addDateParts(start, { days: Math.max(1000, custom) - 1 });
+      if (!(last.getFullYear() <= 9999)) {
+        $("#lifeAnniversaryResult").innerHTML = errorResult(document.documentElement.lang === "en" ? "Date out of range." : "계산 결과가 날짜 범위를 벗어났습니다.");
+        return;
+      }
       const milestones = [100, 200, 300, 365, 500, 1000, custom]
         .filter((value, index, array) => array.indexOf(value) === index)
         .sort((a, b) => a - b);
@@ -1443,6 +1454,7 @@
     const supportedToday = now.getFullYear() <= 2050 ? now : new Date(2050, 11, 31);
 
     const renderSolar = () => {
+      if (!validDateFields("#solarToLunarResult", "#solarDateInput")) return;
       const date = dateFromInput(solarInput.value);
       const lunar = solarToLunar(date);
       $("#solarToLunarResult").innerHTML = lunar
@@ -1720,18 +1732,13 @@
   }
 
   function calculateAge(birth, target) {
-    let years = target.getFullYear() - birth.getFullYear();
-    let months = target.getMonth() - birth.getMonth();
-    let days = target.getDate() - birth.getDate();
-    if (days < 0) {
-      months -= 1;
-      days += new Date(target.getFullYear(), target.getMonth(), 0).getDate();
-    }
-    if (months < 0) {
-      years -= 1;
-      months += 12;
-    }
-    return { years: Math.max(0, years), months: Math.max(0, months), days: Math.max(0, days) };
+    if (target < birth) return { years: 0, months: 0, days: 0 };
+    // Count completed months from the original day, clamping shorter months.
+    let months = (target.getFullYear() - birth.getFullYear()) * 12 + target.getMonth() - birth.getMonth();
+    if (addMonthsClamped(birth, months) > target) months--;
+    const anchor = addMonthsClamped(birth, months);
+    const days = Math.round((target - anchor) / DAY_MS);
+    return { years: Math.floor(months / 12), months: months % 12, days };
   }
 
   function countDayTypes(start, end, inclusive) {

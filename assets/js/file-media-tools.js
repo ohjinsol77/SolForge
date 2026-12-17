@@ -262,18 +262,21 @@
     const output = $("#checksumResult");
     input.addEventListener("change", async () => {
       const file = input.files?.[0];
-      if (!file) return;
+      if (!file) { output.replaceChildren(); return; }
       output.innerHTML = resultBlock("계산 중...", `${file.name} · ${formatBytes(file.size)}`, []);
       try {
         const buffer = await file.arrayBuffer();
+        if (input.files?.[0] !== file) return;
         const algorithms = ["SHA-1", "SHA-256", "SHA-384", "SHA-512"];
         const rows = [];
         for (const algorithm of algorithms) {
           const digest = await crypto.subtle.digest(algorithm, buffer);
+          if (input.files?.[0] !== file) return;
           rows.push([algorithm, bufferToHex(digest)]);
         }
         output.innerHTML = resultBlock(file.name, formatBytes(file.size), rows);
       } catch (error) {
+        if (input.files?.[0] !== file) return;
         output.innerHTML = errorBlock(`체크섬 계산 실패: ${error.message}`);
       }
     });
@@ -289,25 +292,50 @@
     const download = $("#imageDownload");
     const fileName = $("#imageFileName");
     const emptyResult = $("#imageEmptyResult");
-    let sourceFile = null;
+    const sizeInput = $("#imageMaxSize");
+    const qualityInput = $("#imageQuality");
+    const formatInput = $("#imageFormat");
+    const en = document.documentElement.lang === "en";
+    const defaultName = fileName?.textContent;
+    const status = document.createElement("p");
+    status.setAttribute("role", "status");
+    status.id = "imageStatus";
+    processButton.parentElement.after(status);
+    let revision = 0;
     let downloadUrl = "";
-    input.addEventListener("change", () => {
-      sourceFile = input.files?.[0] || null;
-      processButton.disabled = !sourceFile;
+    function invalidate() {
+      revision++;
+      if (downloadUrl) URL.revokeObjectURL(downloadUrl);
+      downloadUrl = "";
+      download.removeAttribute("href");
+      dataUrlOutput.value = "";
+      preview.width = preview.height = 0;
       result.hidden = true;
       if (emptyResult) emptyResult.hidden = false;
-      if (fileName) fileName.textContent = sourceFile
-        ? `${sourceFile.name} · ${bitmapSize(sourceFile.size)}`
-        : "JPG·PNG·WebP · 브라우저 안에서만 처리";
-    });
+      status.textContent = "";
+      const file = input.files?.[0];
+      if (fileName) fileName.textContent = file ? `${file.name} · ${bitmapSize(file.size)}` : defaultName;
+      qualityInput.disabled = formatInput.value === "image/png";
+      processButton.disabled = !file;
+    }
+    input.addEventListener("change", invalidate);
+    for (const field of [sizeInput, qualityInput, formatInput]) field.addEventListener("input", invalidate);
+    sizeInput.required = qualityInput.required = true;
+    invalidate();
     processButton.addEventListener("click", async () => {
-      if (!sourceFile) {
-        toast("이미지 파일을 먼저 선택하세요.");
-        return;
-      }
+      const sourceFile = input.files?.[0];
+      if (!sourceFile || !sizeInput.reportValidity() || !qualityInput.reportValidity()) return;
+      invalidate();
+      const current = revision;
+      processButton.disabled = true;
+      status.textContent = en ? "Converting…" : "이미지를 변환하고 있습니다.";
+      const format = formatInput.value;
+      const quality = qualityInput.disabled ? undefined : qualityInput.valueAsNumber / 100;
+      const maxSize = sizeInput.valueAsNumber;
+      let bitmap;
       try {
-        const bitmap = await createImageBitmap(sourceFile);
-        const maxSize = Math.max(64, Number($("#imageMaxSize").value) || 1600);
+        bitmap = await createImageBitmap(sourceFile);
+        if (current !== revision) return;
         const scale = Math.min(1, maxSize / Math.max(bitmap.width, bitmap.height));
         const width = Math.max(1, Math.round(bitmap.width * scale));
         const height = Math.max(1, Math.round(bitmap.height * scale));
@@ -320,19 +348,22 @@
           context.fillRect(0, 0, width, height);
         }
         context.drawImage(bitmap, 0, 0, width, height);
-        bitmap.close();
-        const format = $("#imageFormat").value;
-        const quality = Math.max(0.1, Math.min(1, (Number($("#imageQuality").value) || 82) / 100));
-        const blob = await new Promise((resolve) => canvas.toBlob(resolve, format, quality));
-        if (!blob) throw new Error("이미지를 생성하지 못했습니다.");
-        const dataUrl = canvas.toDataURL(format, quality);
+        const blob = await new Promise(resolve => canvas.toBlob(resolve, format, quality));
+        if (current !== revision) return;
+        if (!blob || blob.type !== format) throw new Error("encoding");
+        const dataUrl = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.onerror = () => reject(reader.error);
+          reader.readAsDataURL(blob);
+        });
+        if (current !== revision) return;
         preview.width = width;
         preview.height = height;
         const previewContext = preview.getContext("2d");
         previewContext.clearRect(0, 0, width, height);
         previewContext.drawImage(canvas, 0, 0);
         dataUrlOutput.value = dataUrl;
-        if (downloadUrl) URL.revokeObjectURL(downloadUrl);
         downloadUrl = URL.createObjectURL(blob);
         download.href = downloadUrl;
         download.download = `solforge-${Date.now()}.${format === "image/png" ? "png" : format === "image/webp" ? "webp" : "jpg"}`;
@@ -344,8 +375,15 @@
         stats.textContent = `${bitmapSize(sourceFile.size)} → ${bitmapSize(blob.size)} · ${changeLabel} · ${width} × ${height}px`;
         result.hidden = false;
         if (emptyResult) emptyResult.hidden = true;
+        status.textContent = en ? "Conversion complete." : "변환을 완료했습니다.";
       } catch (error) {
-        toast(`이미지 변환 실패: ${error.message}`);
+        if (current !== revision) return;
+        status.textContent = error.message === "encoding"
+          ? (en ? "Could not encode this format. Try PNG." : "선택한 형식으로 저장할 수 없습니다. PNG로 다시 시도하세요.")
+          : (en ? "Conversion failed. Check the image or reduce its size." : "변환하지 못했습니다. 이미지 파일을 확인하거나 크기를 줄여 주세요.");
+      } finally {
+        bitmap?.close();
+        if (current === revision) processButton.disabled = false;
       }
     });
   }

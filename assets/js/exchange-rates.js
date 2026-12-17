@@ -47,7 +47,8 @@
     rates: null,
     rateDate: "",
     fetchedAt: 0,
-    loading: false
+    loading: false,
+    status: "loading"
   };
 
   const $ = (selector) => document.querySelector(selector);
@@ -84,9 +85,9 @@
     const base = normalizeCurrency(params.get("base")) || defaultBase;
     const target = normalizeCurrency(params.get("target")) || defaultTarget;
     const amountParam = params.get("amount");
-    const amount = amountParam === null ? NaN : Number(amountParam);
+    const amount = !amountParam?.trim() ? NaN : Number(amountParam);
     $("#exchangeBase").value = base;
-    $("#exchangeTarget").value = target === base ? defaultTarget : target;
+    $("#exchangeTarget").value = target;
     $("#exchangeAmount").value = Number.isFinite(amount) && amount >= 0
       ? String(amount)
       : (state.lang === "ko" ? "10000" : "100");
@@ -121,41 +122,55 @@
     if (state.loading) return;
     const cached = readCache();
     if (!options.force && cached && Date.now() - cached.fetchedAt < CACHE_TTL) {
-      applyRates(cached);
-      setStatus(t("cached"), "valid");
+      applyRates(cached, "cached");
       return;
     }
 
     state.loading = true;
     setLoading(true);
-    if (!options.quiet) setStatus(t("loading"));
+    if (!options.quiet) {
+      state.status = "loading";
+      render();
+    }
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 12000);
     try {
-      const response = await fetch(`${API_URL}?base=EUR`, { headers: { accept: "application/json" } });
+      const response = await fetch(`${API_URL}?base=EUR`, { signal: controller.signal, headers: { accept: "application/json" } });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const payload = await response.json();
-      if (!payload || !payload.rates || !payload.date) throw new Error("Invalid exchange-rate response");
+      if (payload?.base !== "EUR" || !payload.rates || !payload.date) throw new Error("Invalid exchange-rate response");
       const entry = {
         rateDate: payload.date,
         fetchedAt: Date.now(),
         rates: { ...payload.rates, EUR: 1 }
       };
+      if (!validEntry(entry)) throw new Error("Incomplete exchange rates");
       writeCache(entry);
-      applyRates(entry);
-      setStatus(t("live"), "valid");
+      applyRates(entry, "live");
     } catch (_error) {
       if (cached) {
-        applyRates(cached);
-        setStatus(t("stale"), "invalid");
+        applyRates(cached, "stale");
       } else {
-        setStatus(t("error"), "invalid");
+        state.status = state.rates ? "stale" : "error";
+        render();
       }
     } finally {
+      clearTimeout(timeout);
       state.loading = false;
       setLoading(false);
     }
   }
 
-  function applyRates(entry) {
+  function validEntry(entry) {
+    return entry?.rates?.EUR === 1 && Number.isFinite(entry.fetchedAt) &&
+      entry.fetchedAt > 0 && entry.fetchedAt <= Date.now() &&
+      /^\d{4}-\d{2}-\d{2}$/.test(entry.rateDate) &&
+      Number.isFinite(Date.parse(entry.rateDate)) &&
+      CURRENCIES.every(([code]) => Number.isFinite(entry.rates[code]) && entry.rates[code] > 0);
+  }
+
+  function applyRates(entry, status) {
+    state.status = status;
     state.rates = entry.rates;
     state.rateDate = entry.rateDate;
     state.fetchedAt = entry.fetchedAt;
@@ -163,7 +178,7 @@
   }
 
   function render() {
-    const amount = Number($("#exchangeAmount").value);
+    const amount = $("#exchangeAmount").valueAsNumber;
     const base = $("#exchangeBase").value;
     const target = $("#exchangeTarget").value;
     const valid = Number.isFinite(amount) && amount >= 0;
@@ -183,7 +198,9 @@
       : "-";
 
     renderRateGrid(valid ? amount : null, base, target);
-    if (!valid) setStatus(t("invalid"), "invalid");
+    $("#exchangeCopy").disabled = !Number.isFinite(converted);
+    const status = valid ? state.status : "invalid";
+    setStatus(t(status), status === "loading" ? "" : ["live", "cached"].includes(status) ? "valid" : "invalid");
   }
 
   function renderRateGrid(amount, base, target) {
@@ -214,7 +231,8 @@
     const baseRate = state.rates[base];
     const targetRate = state.rates[target];
     if (!Number.isFinite(baseRate) || !Number.isFinite(targetRate)) return null;
-    return (amount / baseRate) * targetRate;
+    const value = (amount / baseRate) * targetRate;
+    return Number.isFinite(value) ? value : null;
   }
 
   function formatMoney(value, currency) {
@@ -254,9 +272,10 @@
   }
 
   async function copyResult() {
-    const amount = Number($("#exchangeAmount").value);
+    const amount = $("#exchangeAmount").valueAsNumber;
     const base = $("#exchangeBase").value;
     const target = $("#exchangeTarget").value;
+    if (!Number.isFinite(amount) || amount < 0) return;
     const converted = convert(amount, base, target);
     if (!Number.isFinite(converted)) {
       setStatus(t("copyFailed"), "invalid");
@@ -273,7 +292,9 @@
 
   function updateUrl() {
     const params = new URLSearchParams(window.location.search);
-    params.set("amount", $("#exchangeAmount").value || "0");
+    const amount = $("#exchangeAmount").valueAsNumber;
+    if (Number.isFinite(amount) && amount >= 0) params.set("amount", String(amount));
+    else params.delete("amount");
     params.set("base", $("#exchangeBase").value);
     params.set("target", $("#exchangeTarget").value);
     const query = params.toString();
@@ -290,7 +311,7 @@
   function readCache() {
     try {
       const parsed = JSON.parse(window.localStorage.getItem(CACHE_KEY) || "null");
-      return parsed && parsed.rates && parsed.rateDate && parsed.fetchedAt ? parsed : null;
+      return validEntry(parsed) ? parsed : null;
     } catch (_error) {
       return null;
     }
