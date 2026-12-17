@@ -55,10 +55,15 @@ for (const lang of ["ko", "en"]) {
 for (const lang of ["ko", "en"]) {
   test("search keyboard and category filters " + lang, async ({ page }) => {
     await page.route("**/*", route => route.request().url().startsWith(base) ? route.continue() : route.abort());
+    await page.route("**/api/menu-config", async route => {
+      await new Promise(resolve => setTimeout(resolve, 500));
+      await route.fulfill({ json: { admin: false, visibility: {} } });
+    });
     for (const path of ["index.html", "tools/all.html"]) {
       await page.goto(base + "/" + lang + "/" + path);
       const input = page.locator("#toolSearch");
       await input.fill("JSON");
+      await expect(page.locator("#toolSuggestions")).toBeVisible();
       await input.press("ArrowDown");
       const selected = page.locator('#toolSuggestions a[aria-selected="true"]');
       await expect(selected).toHaveCount(1);

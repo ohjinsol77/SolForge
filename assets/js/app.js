@@ -376,6 +376,11 @@
     const form = $("#toolSearchForm") || input?.closest("form");
     const cards = $$("[data-tool-card]");
     if (!input) return;
+    // The directory is empty until the menu visibility request finishes.
+    if (form && $("#toolCatalog") && !cards.length) {
+      window.addEventListener("solforge:tool-catalog-ready", initToolFinder, { once: true });
+      return;
+    }
     if (!form || !cards.length) {
       document.addEventListener("keydown", (event) => {
         const tag = document.activeElement?.tagName;
@@ -386,9 +391,6 @@
       });
       if (form && !cards.length && window.SF_TOOL_CATALOG?.length && $("#toolSuggestions")) {
         initHomeToolSuggestions(input, form, $("#toolSuggestions"));
-      }
-      if (form && !cards.length) {
-        window.addEventListener("solforge:tool-catalog-ready", initToolFinder, { once: true });
       }
       return;
     }
@@ -543,12 +545,13 @@
 
     const searchParams = new URLSearchParams(window.location.search);
     const initialQuery = searchParams.get("q");
-    if (initialQuery) input.value = initialQuery;
+    if (initialQuery && !input.value) input.value = initialQuery;
     const initialCategory = searchParams.get("category");
     const validCategory = filterButtons.some((button) => button.dataset.toolFilter === initialCategory)
       ? initialCategory
       : "all";
     selectFilter(validCategory);
+    if (document.activeElement === input) renderSuggestions();
   }
 
   function initHomeToolSuggestions(input, form, suggestions) {
