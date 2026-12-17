@@ -1,4 +1,9 @@
 {
+  "timestamp.unit": "Input unit",
+  "timestamp.auto": "Auto-detect",
+  "timestamp.seconds": "Seconds",
+  "timestamp.ms": "Milliseconds",
+  "training.target": "Target",
   "about.attr.aria-label.0002": "Feature menu",
   "about.attr.aria-label.0003": "SolForge home",
   "about.attr.aria-label.0021": "Site information",

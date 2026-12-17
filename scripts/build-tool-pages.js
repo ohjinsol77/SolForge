@@ -470,7 +470,7 @@ function prepareToolMarkup(section, slug) {
     output = removeFirstElementByClass(output, "div", "table-wrap");
   }
   output = output
-    .replace(/\shidden(?=\s|>)/gi, "")
+    .replace(/^\s*<[^>]+>/, tag => tag.replace(/\shidden(?=\s|>)/i, ""))
     .replace(/\sid="[^"]+"/, ' id="tool-workspace"')
     .replace(/<h1\b/gi, "<h2")
     .replace(/<\/h1>/gi, "</h2>");
@@ -486,7 +486,7 @@ function extractScripts(html) {
     if (/assets\/js\//.test(src)) {
       src = `${src.replace(/\?v=.*$/, "")}?v=${src.includes("gaming-lab.js") ? "20261104-names" : "20261104-names"}`;
     }
-    if (/pagead2\.googlesyndication\.com|i18n-dynamic\.js/.test(src)) continue;
+    if (/pagead2\.googlesyndication\.com|i18n-dynamic\.js|\/(?:tool-copy-en|tool-catalog)\.js/.test(src)) continue;
     if (!scripts.includes(src)) scripts.push(src);
   }
   return scripts

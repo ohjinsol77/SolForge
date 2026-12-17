@@ -101,19 +101,29 @@
     let index = 0;
     let locked = true;
     const buttons = $$("[data-memory]");
-    const flash = async (button) => {
+    let round = 0;
+    buttons.forEach((button, i) => { button.textContent = String(i + 1); });
+    $("#memoryStatus").setAttribute("role", "status");
+    const flash = async (button, current) => {
       button.classList.add("active");
       await sleep(320);
+      if (current !== round) return;
       button.classList.remove("active");
       await sleep(120);
     };
     const playRound = async () => {
+      const current = ++round;
+      buttons.forEach(button => button.classList.remove("active"));
       locked = true;
       index = 0;
       sequence.push(Math.floor(Math.random() * 4));
       $("#memoryStatus").innerHTML = `<strong>${sequence.length}단계</strong><p>순서를 기억하세요.</p>`;
       await sleep(300);
-      for (const step of sequence) await flash(buttons[step]);
+      for (const step of sequence) {
+        if (current !== round) return;
+        await flash(buttons[step], current);
+      }
+      if (current !== round) return;
       locked = false;
       $("#memoryStatus").innerHTML = `<strong>입력하세요</strong><p>${sequence.length}개 색상을 순서대로 누르세요.</p>`;
     };
@@ -144,15 +154,17 @@
     let prompt = "";
     let start = 0;
     const reset = () => {
-      prompt = prompts[Math.floor(Math.random() * prompts.length)];
+      const choices = prompts.filter(line => line !== prompt && (document.documentElement.lang !== "en" || !/[가-힣]/.test(line)));
+      prompt = choices[Math.floor(Math.random() * choices.length)];
       $("#typingPrompt").textContent = prompt;
       $("#typingInput").value = "";
       start = 0;
       renderStats("#typingStats", [["WPM", 0], ["정확도", "100%"], ["진행", "0%"]]);
     };
     $("#typingInput").addEventListener("input", () => {
-      if (!start) start = performance.now();
       const input = $("#typingInput").value;
+      if (!input) start = 0;
+      else if (!start) start = performance.now();
       const correct = input.split("").filter((char, index) => char === prompt[index]).length;
       const accuracy = input.length ? Math.round(correct / input.length * 100) : 100;
       const minutes = Math.max(0.01, (performance.now() - start) / 60000);
@@ -315,11 +327,10 @@
     const place = () => {
       const arena = $(arenaSelector);
       const target = $(targetSelector);
-      const rect = arena.getBoundingClientRect();
       target.style.width = "38px";
       target.style.height = "38px";
-      target.style.left = `${Math.random() * Math.max(1, rect.width - 38)}px`;
-      target.style.top = `${Math.random() * Math.max(1, rect.height - 38)}px`;
+      target.style.left = `${Math.random() * Math.max(1, arena.clientWidth - 38)}px`;
+      target.style.top = `${Math.random() * Math.max(1, arena.clientHeight - 38)}px`;
       target.hidden = false;
     };
     $(startSelector).addEventListener("click", () => {
@@ -335,6 +346,7 @@
       renderStats(statsSelector, [["명중", hits], ["실패", misses], ["명중률", `${Math.round(hits / Math.max(1, hits + misses) * 100)}%`]]);
     });
     $(arenaSelector).addEventListener("click", () => {
+      if ($(targetSelector).hidden) return;
       misses += 1;
       renderStats(statsSelector, [["명중", hits], ["실패", misses], ["명중률", `${Math.round(hits / Math.max(1, hits + misses) * 100)}%`]]);
     });

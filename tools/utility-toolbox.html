@@ -203,8 +203,9 @@
             <article class="utility-panel" id="timestamp-tool" data-tool-panel hidden>
               <div class="utility-panel-heading"><div><p class="eyebrow"><span data-i18n="tools.utility-toolbox.text.0155">개발자</span></p><h2><span data-i18n="tools.utility-toolbox.text.0156">Unix Timestamp 변환기</span></h2><p><span data-i18n="tools.utility-toolbox.text.0157">초·밀리초 타임스탬프와 로컬 날짜를 상호 변환합니다.</span></p></div><button type="button" class="ghost-button" id="timestampNow"><span data-i18n="tools.utility-toolbox.text.0158">현재 시간</span></button></div>
               <div class="inline-fields two-fields">
-                <div class="form-row"><label for="timestampInput"><span data-i18n="tools.utility-toolbox.text.0159">Timestamp</span></label><input id="timestampInput" type="text" inputmode="numeric"></div>
-                <div class="form-row"><label for="timestampDateInput"><span data-i18n="tools.utility-toolbox.text.0160">날짜·시간</span></label><input id="timestampDateInput" type="datetime-local"></div>
+                <div class="form-row"><label for="timestampInput"><span data-i18n="tools.utility-toolbox.text.0159">Timestamp</span></label><input id="timestampInput" type="text" inputmode="decimal"></div>
+                <div class="form-row"><label for="timestampUnit" data-i18n="timestamp.unit">입력 단위</label><select id="timestampUnit"><option value="auto" data-i18n="timestamp.auto">자동 감지</option><option value="s" data-i18n="timestamp.seconds">초</option><option value="ms" data-i18n="timestamp.ms">밀리초</option></select></div>
+                <div class="form-row"><label for="timestampDateInput"><span data-i18n="tools.utility-toolbox.text.0160">날짜·시간</span></label><input id="timestampDateInput" type="datetime-local" step="0.001"></div>
               </div>
               <div class="result-panel" id="timestampResult" aria-live="polite"></div>
             </article>

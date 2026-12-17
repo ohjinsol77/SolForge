@@ -193,16 +193,17 @@
     const parentheses = $("#numberParentheses");
     const render = () => {
       const digits = clamp(Number(decimals.value) || 0, 0, 12);
+      const formatter = new Intl.NumberFormat("ko-KR", {
+        minimumFractionDigits: digits,
+        maximumFractionDigits: digits
+      });
       output.value = input.value.split(/\r?\n/).map((line) => {
         const cleaned = line.trim().replace(/[,\s]/g, "");
         if (!cleaned || !Number.isFinite(Number(cleaned))) return line;
-        const value = Number(cleaned);
-        const formatted = Math.abs(value).toLocaleString("ko-KR", {
-          minimumFractionDigits: digits,
-          maximumFractionDigits: digits
-        });
-        if (value < 0 && parentheses.checked) return `(${formatted})`;
-        return value < 0 ? `-${formatted}` : formatted;
+        const negative = cleaned.startsWith("-") && /[1-9]/.test(cleaned.split(/[Ee]/)[0]);
+        const formatted = formatter.format(cleaned.replace(/^[+-]/, ""));
+        if (negative && parentheses.checked) return `(${formatted})`;
+        return negative ? `-${formatted}` : formatted;
       }).join("\n");
     };
     [input, decimals, parentheses].forEach((element) => element.addEventListener("input", render));
@@ -454,32 +455,34 @@
     const timestamp = $("#timestampInput");
     const dateInput = $("#timestampDateInput");
     const output = $("#timestampResult");
+    const en = document.documentElement.lang === "en";
+    const unit = $("#timestampUnit");
     const setNow = () => {
       const now = new Date();
       timestamp.value = String(now.getTime());
+      unit.value = "auto";
       dateInput.value = toLocalDateTimeValue(now);
       render();
     };
     const render = (source) => {
-      let date;
-      if (source === "date" && dateInput.value) {
-        date = new Date(dateInput.value);
-        timestamp.value = String(date.getTime());
-      } else {
-        const raw = Number(timestamp.value);
-        if (!Number.isFinite(raw)) {
-          output.innerHTML = errorBlock("유효한 Timestamp를 입력하세요.");
-          return;
-        }
-        date = new Date(Math.abs(raw) < 1e11 ? raw * 1000 : raw);
-        if (!Number.isNaN(date.getTime())) dateInput.value = toLocalDateTimeValue(date);
-      }
-      if (!date || Number.isNaN(date.getTime())) {
-        output.innerHTML = errorBlock("변환할 수 없는 날짜입니다.");
+      const fromDate = source === "date";
+      const raw = timestamp.value.trim();
+      const seconds = unit.value === "s" || (unit.value === "auto" && Math.abs(Number(raw)) < 1e11);
+      const date = fromDate ? new Date(dateInput.value)
+        : new Date(/^[+-]?\d+(?:\.\d+)?$/.test(raw) ? Number(seconds ? raw + "e3" : raw) : NaN);
+      if (!(date.getFullYear() >= 1 && date.getFullYear() <= 9999)) {
+        (fromDate ? timestamp : dateInput).value = "";
+        output.innerHTML = errorBlock(en ? "Enter a valid timestamp or date." : "올바른 타임스탬프 또는 날짜를 입력하세요.");
         return;
       }
+      if (fromDate) {
+        if (unit.value === "auto") unit.value = "ms";
+        timestamp.value = String(date.getTime() / (unit.value === "s" ? 1000 : 1));
+      } else {
+        dateInput.value = toLocalDateTimeValue(date);
+      }
       output.innerHTML = resultBlock(
-        date.toLocaleString("ko-KR"),
+        date.toLocaleString(en ? "en-US" : "ko-KR"),
         date.toISOString(),
         [
           ["초", Math.floor(date.getTime() / 1000).toLocaleString("en-US")],
@@ -489,6 +492,7 @@
       );
     };
     $("#timestampNow").addEventListener("click", setNow);
+    unit.addEventListener("change", () => render("timestamp"));
     timestamp.addEventListener("input", () => render("timestamp"));
     dateInput.addEventListener("input", () => render("date"));
     setNow();
@@ -639,7 +643,10 @@
       if ($("#passwordUpper").checked) groups.push("ABCDEFGHIJKLMNOPQRSTUVWXYZ");
       if ($("#passwordNumber").checked) groups.push("0123456789");
       if ($("#passwordSymbol").checked) groups.push("!@#$%^&*()-_=+[]{}");
-      if (!groups.length) groups = ["abcdefghijklmnopqrstuvwxyz"];
+      if (!groups.length) {
+        $("#passwordLower").checked = true;
+        groups = ["abcdefghijklmnopqrstuvwxyz"];
+      }
       if ($("#passwordAmbiguous").checked) groups = groups.map((group) => group.replace(/[0O1lI|]/g, ""));
       const required = groups.map((group) => randomCharacter(group));
       const pool = groups.join("");
@@ -696,7 +703,10 @@
     };
     const render = () => {
       const amount = Number(value.value);
-      if (!Number.isFinite(amount)) return;
+      if (!value.value || !Number.isFinite(amount)) {
+        output.innerHTML = errorBlock(document.documentElement.lang === "en" ? "Enter a value." : "값을 입력하세요.");
+        return;
+      }
       let converted;
       if (category.value === "temperature") {
         const celsius = from.value === "c" ? amount : from.value === "f" ? (amount - 32) * 5 / 9 : amount - 273.15;
@@ -721,7 +731,11 @@
     const standard = $("#geunGram");
     const output = $("#traditionalResult");
     const render = () => {
-      const amount = Number(value.value) || 0;
+      if (!value.value || !standard.value || Number(standard.value) <= 0) {
+        output.innerHTML = errorBlock(document.documentElement.lang === "en" ? "Enter a value and a positive standard weight." : "값과 0보다 큰 기준 무게를 입력하세요.");
+        return;
+      }
+      const amount = Number(value.value);
       const geun = Math.max(1, Number(standard.value) || 600);
       const gramByUnit = { geun, gwan: 3750, don: 3.75, g: 1, kg: 1000 };
       const grams = amount * gramByUnit[unit.value];
@@ -1120,7 +1134,7 @@
 
   function toLocalDateTimeValue(date) {
     const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
-    return local.toISOString().slice(0, 16);
+    return local.toISOString().slice(0, 23);
   }
 
   function parseInteger(value) {

@@ -343,6 +343,34 @@
     return path.replace(/\/public(?=\/|$)/, "").replace(/\/index\.html$/, "/");
   }
 
+  function bindSuggestionKeys(input, suggestions) {
+    if (!suggestions) return;
+    input.setAttribute("role", "combobox");
+    input.setAttribute("aria-autocomplete", "list");
+    input.setAttribute("aria-controls", suggestions.id);
+    input.setAttribute("aria-expanded", "false");
+    input.addEventListener("keydown", event => {
+      if (event.isComposing || suggestions.hidden) return;
+      const options = $$('a[role="option"]', suggestions);
+      const index = options.findIndex(option => option.getAttribute("aria-selected") === "true");
+      if (event.key === "Enter" && index >= 0) {
+        event.preventDefault();
+        options[index].click();
+        return;
+      }
+      if (!options.length || !["ArrowDown", "ArrowUp"].includes(event.key)) return;
+      event.preventDefault();
+      const next = event.key === "ArrowDown" ? (index + 1) % options.length
+        : index <= 0 ? options.length - 1 : index - 1;
+      options.forEach((option, i) => {
+        option.id = suggestions.id + "-" + i;
+        option.setAttribute("aria-selected", String(i === next));
+      });
+      input.setAttribute("aria-activedescendant", options[next].id);
+      options[next].scrollIntoView({ block: "nearest" });
+    });
+  }
+
   function initToolFinder() {
     const input = $("#toolSearch");
     const form = $("#toolSearchForm") || input?.closest("form");
@@ -408,7 +436,9 @@
       return { matches: Array.from(matches), query };
     };
 
+    bindSuggestionKeys(input, suggestions);
     const closeSuggestions = () => {
+      input.removeAttribute("aria-activedescendant");
       if (!suggestions) return;
       suggestions.hidden = true;
       suggestions.innerHTML = "";
@@ -416,6 +446,7 @@
     };
 
     const renderSuggestions = () => {
+      input.removeAttribute("aria-activedescendant");
       if (!suggestions) return;
       const query = input.value.trim();
       if (!query) {
@@ -463,7 +494,6 @@
 
     filterButtons.forEach((button) => {
       button.addEventListener("click", () => {
-        input.value = "";
         closeSuggestions();
         selectFilter(button.dataset.toolFilter || "all");
       });
@@ -498,7 +528,12 @@
         event.preventDefault();
         input.focus();
       }
-      if (event.key === "Escape" && document.activeElement === input) {
+      if (event.key === "Escape" && document.activeElement === input && !event.isComposing) {
+        if (suggestions && !suggestions.hidden) {
+          event.preventDefault();
+          closeSuggestions();
+          return;
+        }
         input.value = "";
         applyFilters();
         closeSuggestions();
@@ -535,12 +570,15 @@
         return terms.every((term) => searchable.includes(term) || compact.includes(term.replace(/\s/g, "")));
       }).slice(0, 6);
     };
+    bindSuggestionKeys(input, suggestions);
     const closeSuggestions = () => {
+      input.removeAttribute("aria-activedescendant");
       suggestions.hidden = true;
       suggestions.innerHTML = "";
       input.setAttribute("aria-expanded", "false");
     };
     const renderSuggestions = () => {
+      input.removeAttribute("aria-activedescendant");
       const matches = getMatches();
       if (!matches.length) {
         closeSuggestions();
@@ -556,7 +594,10 @@
       if (!form.contains(event.target)) closeSuggestions();
     });
     document.addEventListener("keydown", (event) => {
-      if (event.key === "Escape" && document.activeElement === input) closeSuggestions();
+      if (event.key === "Escape" && document.activeElement === input && !suggestions.hidden && !event.isComposing) {
+        event.preventDefault();
+        closeSuggestions();
+      }
     });
   }
 
@@ -1111,7 +1152,7 @@
       const koreanAge = target.getFullYear() - birth.getFullYear() + 1;
       const yearAge = target.getFullYear() - birth.getFullYear();
       const zodiac = zodiacForYear(birth.getFullYear());
-      const livedDays = Math.floor((stripTime(target) - stripTime(birth)) / DAY_MS);
+      const livedDays = Math.round((stripTime(target) - stripTime(birth)) / DAY_MS);
       let nextBirthday = new Date(target.getFullYear(), birth.getMonth(), birth.getDate());
       if (nextBirthday < stripTime(target)) nextBirthday = new Date(target.getFullYear() + 1, birth.getMonth(), birth.getDate());
       const birthdayDiff = Math.round((stripTime(nextBirthday) - stripTime(target)) / DAY_MS);
@@ -1237,15 +1278,30 @@
     return ["들삼재(첫해)", "눌삼재(둘째 해)", "날삼재(셋째 해)"][index] || "";
   }
 
+  function validDateFields(result, ...selectors) {
+    for (const selector of selectors) {
+      const field = $(selector);
+      if (field.value && field.validity.valid &&
+          (field.type !== "date" || (field.valueAsDate.getUTCFullYear() >= 100 && field.valueAsDate.getUTCFullYear() <= 9999))) continue;
+      const en = document.documentElement.lang === "en";
+      $(result).innerHTML = errorResult(field.type === "date"
+        ? (en ? "Enter a date between years 0100 and 9999." : "0100년부터 9999년 사이의 날짜를 입력하세요.")
+        : (en ? "Enter a whole number of zero or more." : "0 이상의 정수를 입력하세요."));
+      return false;
+    }
+    return true;
+  }
+
   function initDateInfo() {
     const input = $("#dateInfoValue");
     input.value = todayInput();
     const render = () => {
+      if (!validDateFields("#dateInfoResult", "#dateInfoValue")) return;
       const date = dateFromInput(input.value);
       const start = new Date(date.getFullYear(), 0, 1);
       const end = new Date(date.getFullYear() + 1, 0, 1);
-      const ordinal = Math.floor((date - start) / DAY_MS) + 1;
-      const remaining = Math.floor((end - date) / DAY_MS) - 1;
+      const ordinal = Math.round((date - start) / DAY_MS) + 1;
+      const remaining = Math.round((end - date) / DAY_MS) - 1;
       const lunar = solarToLunar(date);
       const zodiac = zodiacForYear(date.getFullYear());
       $("#dateInfoResult").innerHTML = resultBlock(formatKoreanDate(date), WEEKDAYS[date.getDay()], [
@@ -1265,6 +1321,7 @@
     $("#lifeDiffStart").value = todayInput();
     $("#lifeDiffEnd").value = toInputDate(addDateParts(new Date(), { days: 100 }));
     const render = () => {
+      if (!validDateFields("#lifeDiffResult", "#lifeDiffStart", "#lifeDiffEnd")) return;
       const start = dateFromInput($("#lifeDiffStart").value);
       const end = dateFromInput($("#lifeDiffEnd").value);
       const raw = Math.round((end - start) / DAY_MS);
@@ -1272,8 +1329,8 @@
       const total = raw + inclusive;
       const absolute = Math.abs(total);
       const stats = countDayTypes(start, end, $("#lifeDiffInclude").checked);
-      $("#lifeDiffResult").innerHTML = resultBlock(`${formatNumber(total)}일`, total === 0 ? "같은 날짜" : total > 0 ? "종료일이 더 늦습니다." : "종료일이 더 빠릅니다.", [
-        ["주 단위", `${Math.floor(absolute / 7)}주 ${absolute % 7}일`],
+      $("#lifeDiffResult").innerHTML = resultBlock(`${formatNumber(total)}일`, raw === 0 ? "같은 날짜" : raw > 0 ? "종료일이 더 늦습니다." : "종료일이 더 빠릅니다.", [
+        ["주 단위", document.documentElement.lang === "en" ? `${Math.floor(absolute / 7)} wk ${absolute % 7} d` : `${Math.floor(absolute / 7)}주 ${absolute % 7}일`],
         ["평일", `${formatNumber(stats.weekdays)}일`],
         ["주말", `${formatNumber(stats.weekends)}일`],
         ["시간 환산", `${formatNumber(absolute * 24)}시간`],
@@ -1291,6 +1348,7 @@
     $("#dateRangeStart").value = todayInput();
     $("#dateRangeEnd").value = toInputDate(addDateParts(new Date(), { days: 14 }));
     const render = () => {
+      if (!validDateFields("#dateRangeListResult", "#dateRangeStart", "#dateRangeEnd")) return;
       const start = dateFromInput($("#dateRangeStart").value);
       const end = dateFromInput($("#dateRangeEnd").value);
       if (end < start) {
@@ -1328,6 +1386,7 @@
     const form = $("#lifeDateMoveForm");
     $("#lifeMoveDate").value = todayInput();
     const render = () => {
+      if (!validDateFields("#lifeMoveResult", "#lifeMoveDate", "#lifeMoveAmount")) return;
       const base = dateFromInput($("#lifeMoveDate").value);
       let amount = numberValue($("#lifeMoveAmount").value);
       if ($("#lifeMoveDirection").value === "subtract") amount *= -1;
@@ -1339,6 +1398,10 @@
         delete parts.weeks;
       }
       const moved = addDateParts(base, parts);
+      if (!(moved.getFullYear() >= 100 && moved.getFullYear() <= 9999)) {
+        $("#lifeMoveResult").innerHTML = errorResult(document.documentElement.lang === "en" ? "Date out of range." : "계산 결과가 날짜 범위를 벗어났습니다.");
+        return;
+      }
       $("#lifeMoveResult").innerHTML = resultBlock(formatKoreanDate(moved), WEEKDAYS[moved.getDay()], [
         ["기준일", formatKoreanDate(base)],
         ["변화량", `${formatNumber(Math.abs(amount))}${unitLabel(unit)} ${amount >= 0 ? "더하기" : "빼기"}`],
@@ -1675,9 +1738,10 @@
     const first = start <= end ? stripTime(start) : stripTime(end);
     const last = start <= end ? stripTime(end) : stripTime(start);
     const total = Math.max(0, Math.round((last - first) / DAY_MS) + (inclusive ? 1 : 0));
-    let weekdays = 0;
-    let weekends = 0;
-    for (let offset = 0; offset < total; offset += 1) {
+    const weeks = Math.floor(total / 7);
+    let weekdays = weeks * 5;
+    let weekends = weeks * 2;
+    for (let offset = 0; offset < total % 7; offset += 1) {
       const date = addDateParts(first, { days: offset });
       if (date.getDay() === 0 || date.getDay() === 6) weekends += 1;
       else weekdays += 1;

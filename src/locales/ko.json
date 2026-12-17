@@ -1,4 +1,9 @@
 {
+  "timestamp.unit": "입력 단위",
+  "timestamp.auto": "자동 감지",
+  "timestamp.seconds": "초",
+  "timestamp.ms": "밀리초",
+  "training.target": "표적",
   "private.android.title": "Grand Koleos Settings Test",
   "private.android.heading": "Android Settings Test",
   "private.android.intro": "일반 설정부터 순서대로 눌러보세요.",
