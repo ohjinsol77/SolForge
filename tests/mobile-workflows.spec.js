@@ -166,3 +166,79 @@ for (const lang of ["ko", "en"]) {
     await expect(page.locator("#imageMaxSize:invalid")).toHaveCount(1);
   });
 }
+
+for (const lang of ["ko", "en"]) {
+  test("focused panels and real conversion outputs " + lang, async ({ page }) => {
+    test.setTimeout(120000);
+    const errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await page.route("**/*", route => route.request().url().startsWith(base) ? route.continue() : route.abort());
+    await page.route("https://ads-partners.coupang.com/g.js", route => route.fulfill({
+      contentType: "application/javascript", body: "window.PartnersCoupang={G:class {}};"
+    }));
+    const open = async slug => {
+      await page.goto(base + "/" + lang + "/tools/" + slug + ".html");
+      await expect(page.locator("#tool-workspace")).toBeVisible();
+    };
+    for (const name of ["clock", "color", "image", "memo", "pomodoro", "timer"]) {
+      await open("pip-" + name);
+      await expect(page.locator("[data-open-pip]")).toBeVisible();
+      if (name === "clock") await expect(page.locator("#pipClockTime")).not.toHaveText("--:--:--");
+      if (name === "color") {
+        await page.fill("#pipColorInput", "#ff00aa");
+        await expect(page.locator("#tool-workspace")).toContainText(/#ff00aa/i);
+      }
+      if (name === "memo") {
+        await page.fill("#pipMemoTitle", "Memo 123");
+        await page.fill("#pipMemoBody", "Test");
+        await page.click("#pipSaveMemo");
+        await page.reload();
+        await expect(page.locator("#pipMemoBody")).toHaveValue("Test");
+      }
+      if (name === "pomodoro") {
+        await page.click("#pipPomodoroStart");
+        await expect(page.locator("#pipPomodoroDisplay")).not.toHaveText("25:00");
+      }
+      if (name === "timer") {
+        await page.fill("#pipTimerMinutes", "0");
+        await page.fill("#pipTimerSeconds", "5");
+        await page.click("#pipTimerStart");
+        await expect(page.locator("#pipTimerDisplay")).toHaveText(/00:0[1-4]/);
+      }
+    }
+    await open("url-parser");
+    await page.fill("#urlParserInput", "https://example.org/?a=1&a=2&name=%ED%95%9C");
+    await page.click("#parseUrl");
+    await expect(page.locator("#getUrlParameterRows tr")).toHaveCount(3);
+    expect(JSON.parse(await page.locator("#getUrlJsonOutput").inputValue())).toEqual({a:["1","2"],name:"한"});
+    await open("time-tool");
+    for (const [input, result] of [["timeStart","timeDiffResult"], ["timeBase","timeMoveResult"], ["workStart","workResult"], ["timeConvertValue","timeConvertResult"]]) {
+      await page.fill("#" + input, "");
+      await expect(page.locator("#" + result + " .error-result")).toBeVisible();
+    }
+    await open("ram-latency");
+    await page.fill("#ramMt", "0");
+    await expect(page.locator("#ramMt")).toHaveAttribute("aria-invalid", "true");
+    await page.fill("#ramMt", "3200");
+    await page.fill("#ramCl", "16");
+    await expect(page.locator("#ramResult")).toContainText("10 ns");
+    await open("qr-barcode-tool");
+    await page.fill("#codeValue", "SolForge-2026");
+    await page.click("#generateCodeImage");
+    const png = await page.locator("#codeCanvas").evaluate(c => c.toDataURL().split(",")[1]);
+    await page.addInitScript(() => { delete window.BarcodeDetector; });
+    await open("scanner-tool");
+    await page.setInputFiles("#scannerFile", {name:"qr.png", mimeType:"image/png", buffer:Buffer.from(png,"base64")});
+    await expect(page.locator("#scannerResult")).toContainText("SolForge-2026");
+    await open("pip-image");
+    await page.setInputFiles("#pipImageFile", {name:"qr.png", mimeType:"image/png", buffer:Buffer.from(png,"base64")});
+    await expect(page.locator("#pipImageWidth")).not.toHaveValue("");
+    await page.fill("#pipImageWidth", "100");
+    await page.click("#pipResizeImage");
+    await expect(page.locator("#pipImageCanvas")).toHaveAttribute("width", "100");
+    await expect(page.locator("#pipImageDownload")).toHaveAttribute("href", /^blob:/);
+    await page.fill("#pipImageWidth", "150");
+    await expect(page.locator("#pipImageDownload")).not.toHaveAttribute("href");
+    expect(errors).toEqual([]);
+  });
+}

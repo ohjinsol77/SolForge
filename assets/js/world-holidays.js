@@ -53,7 +53,7 @@
       syncCountrySelects();
     });
     $("#holidayYear")?.addEventListener("change", () => {
-      state.year = clampYear(Number($("#holidayYear").value));
+      state.year = clampYear($("#holidayYear").valueAsNumber);
       $("#holidayYear").value = String(state.year);
     });
     $("#holidayMonth")?.addEventListener("change", () => {
@@ -78,11 +78,11 @@
   function applyQueryParams() {
     const params = new URLSearchParams(window.location.search);
     const country = params.get("country");
-    const year = Number(params.get("year"));
-    const month = Number(params.get("month"));
+    const year = Number(params.get("year") || NaN);
+    const month = Number(params.get("month") || NaN);
     if (country) state.country = country.toUpperCase();
-    if (Number.isFinite(year)) state.year = clampYear(year);
-    if (Number.isFinite(month)) state.month = clampMonth(month);
+    if (Number.isInteger(year) && year >= 1970 && year <= 2100) state.year = clampYear(year);
+    if (Number.isInteger(month) && month >= 1 && month <= 12) state.month = clampMonth(month);
   }
 
   function setFormValues() {
@@ -107,13 +107,16 @@
     }
   }
 
+  let requestId = 0;
   async function loadHolidays(options = {}) {
+    const id = ++requestId;
     setLoading(true);
     setStatus("공휴일 데이터를 불러오는 중입니다.", "info");
     try {
       const country = encodeURIComponent(state.country);
       const url = `${API_BASE}/PublicHolidays/${state.year}/${country}`;
       const result = await cachedFetch(url, `holidays:${state.country}:${state.year}`, HOLIDAYS_TTL, options);
+      if (id !== requestId) return;
       state.holidays = result.data.map(normalizeHoliday).sort((a, b) => a.date.localeCompare(b.date));
       state.fromCache = result.fromCache;
       state.selectedDate = state.selectedDate || todayString();
@@ -122,11 +125,12 @@
       renderAll();
       setStatus(result.stale ? "API 호출에 실패해 캐시된 데이터를 표시합니다." : (result.fromCache ? "캐시된 데이터를 표시합니다." : "최신 공휴일 데이터를 표시합니다."), result.stale ? "warn" : "success");
     } catch (error) {
+      if (id !== requestId) return;
       state.holidays = [];
       renderAll();
       setStatus(error.message || "공휴일 데이터를 불러오지 못했습니다. 잠시 후 다시 시도하세요.", "error");
     } finally {
-      setLoading(false);
+      if (id === requestId) setLoading(false);
     }
   }
 
@@ -225,7 +229,7 @@
 
   function readControlsAndLoad(options = {}) {
     const country = $("#holidayCountry")?.value || state.country;
-    const year = Number($("#holidayYear")?.value);
+    const year = $("#holidayYear").valueAsNumber;
     const month = Number($("#holidayMonth")?.value);
     state.country = country;
     state.year = clampYear(year);
@@ -237,6 +241,7 @@
 
   function moveMonth(delta) {
     const next = new Date(state.year, state.month - 1 + delta, 1);
+    if (next.getFullYear() !== clampYear(next.getFullYear())) return;
     state.year = next.getFullYear();
     state.month = next.getMonth() + 1;
     state.selectedDate = "";

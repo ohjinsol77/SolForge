@@ -89,15 +89,19 @@ function initTime() {
   $("#timeEnd").value = localDateTime(later);
   $("#timeBase").value = localDateTime(now);
 
+  const invalid = (selector) => {
+    $(selector).innerHTML = errorBlock(document.documentElement.lang === "en"
+      ? "Check the time and numeric values." : "시간과 숫자를 올바르게 입력하세요.");
+  };
   const renderDiff = () => {
     const start = new Date($("#timeStart").value);
     const end = new Date($("#timeEnd").value);
-    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return;
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return invalid("#timeDiffResult");
     const difference = end.getTime() - start.getTime();
     const absolute = Math.abs(difference);
     $("#timeDiffResult").innerHTML = resultBlock(
       durationText(absolute),
-      difference >= 0 ? "종료 시간이 더 늦습니다." : "시작 시간이 더 늦습니다.",
+      difference === 0 ? (document.documentElement.lang === "en" ? "Same time" : "같은 시간") : difference > 0 ? "종료 시간이 더 늦습니다." : "시작 시간이 더 늦습니다.",
       [
         ["총 시간", `${formatDecimal(absolute / 3600000)}시간`],
         ["총 분", `${formatDecimal(absolute / 60000)}분`],
@@ -107,12 +111,13 @@ function initTime() {
   };
   const renderMove = () => {
     const base = new Date($("#timeBase").value);
-    const amount = Number($("#timeAmount").value) || 0;
+    const amount = $("#timeAmount").valueAsNumber;
     const unit = { seconds: 1000, minutes: 60000, hours: 3600000, days: DAY_MS }[$("#timeUnit").value];
     const direction = Number($("#timeDirection").value);
     const result = new Date(base.getTime() + amount * unit * direction);
+    if (!Number.isFinite(result.getTime())) return invalid("#timeMoveResult");
     $("#timeMoveResult").innerHTML = resultBlock(
-      result.toLocaleString("ko-KR"),
+      result.toLocaleString(document.documentElement.lang === "en" ? "en-US" : "ko-KR"),
       `${amount} ${$("#timeUnit").selectedOptions[0].textContent} ${direction > 0 ? "더하기" : "빼기"}`,
       [["ISO", result.toISOString()]]
     );
@@ -122,7 +127,8 @@ function initTime() {
     const [endHour, endMinute] = $("#workEnd").value.split(":").map(Number);
     let total = endHour * 60 + endMinute - (startHour * 60 + startMinute);
     if (total < 0) total += 1440;
-    const breakTime = Math.max(0, Number($("#workBreak").value) || 0);
+    const breakTime = $("#workBreak").valueAsNumber;
+    if (!Number.isFinite(total) || !Number.isInteger(breakTime) || breakTime < 0 || breakTime > total) return invalid("#workResult");
     const net = Math.max(0, total - breakTime);
     $("#workResult").innerHTML = resultBlock(
       `${Math.floor(net / 60)}시간 ${net % 60}분`,
@@ -131,7 +137,8 @@ function initTime() {
     );
   };
   const renderConvert = () => {
-    const seconds = (Number($("#timeConvertValue").value) || 0) * Number($("#timeConvertFrom").value);
+    const seconds = $("#timeConvertValue").valueAsNumber * Number($("#timeConvertFrom").value);
+    if (!Number.isFinite(seconds)) return invalid("#timeConvertResult");
     $("#timeConvertResult").innerHTML = resultBlock(
       `${formatDecimal(seconds)}초`,
       `${formatDecimal(seconds / 60)}분`,
@@ -524,67 +531,121 @@ function initScanner() {
   const output = $("#scannerResult");
   const video = $("#scannerVideo");
   let stream = null;
-  let scanning = false;
-  const getDetector = async () => {
-    if (!("BarcodeDetector" in window)) throw new Error("이 브라우저는 BarcodeDetector를 지원하지 않습니다.");
-    const formats = await BarcodeDetector.getSupportedFormats();
-    return new BarcodeDetector({ formats });
-  };
+  const en = document.documentElement.lang === "en";
+  let generation = 0;
+  let detector;
+  async function createDetector() {
+    if (window.BarcodeDetector) {
+      try {
+        const formats = await BarcodeDetector.getSupportedFormats();
+        if (formats.includes("qr_code") && formats.includes("code_128")) return new BarcodeDetector({ formats });
+      } catch { /* Use the local reader when native detection is unavailable. */ }
+    }
+    await import("/assets/js/zxing.min.js");
+    const z = window.ZXing;
+    const reader = new z.MultiFormatReader();
+    const canvas = document.createElement("canvas");
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    return {
+      detect(source) {
+        const width = source.videoWidth || source.width;
+        const height = source.videoHeight || source.height;
+        if (!width || !height) return [];
+        const scale = Math.min(1, 2048 / Math.max(width, height));
+        canvas.width = Math.max(1, Math.round(width * scale));
+        canvas.height = Math.max(1, Math.round(height * scale));
+        context.fillStyle = "white";
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.drawImage(source, 0, 0, canvas.width, canvas.height);
+        const image = new z.BinaryBitmap(new z.HybridBinarizer(new z.HTMLCanvasElementLuminanceSource(canvas)));
+        try {
+          const code = reader.decode(image);
+          return [{ rawValue: code.getText(), format: z.BarcodeFormat[code.getBarcodeFormat()] }];
+        } catch (error) {
+          if (error instanceof z.NotFoundException) return [];
+          throw error;
+        } finally { reader.reset(); }
+      }
+    };
+  }
+  async function getDetector() {
+    if (!detector) detector = await createDetector();
+    return detector;
+  }
   const show = (items) => {
     output.innerHTML = items.length
       ? resultBlock(items[0].rawValue, items[0].format, items.slice(1).map((item, index) => [`추가 ${index + 1}`, `${item.format}: ${item.rawValue}`]))
       : errorBlock("코드를 찾지 못했습니다.");
   };
-  output.innerHTML = "BarcodeDetector" in window
-    ? resultBlock("스캔 대기 중", "이미지를 선택하거나 카메라를 시작하세요.", [])
-    : errorBlock("이 브라우저는 BarcodeDetector를 지원하지 않습니다.");
+  const idle = () => {
+    output.innerHTML = resultBlock(en ? "Ready" : "스캔 대기 중",
+      en ? "Choose an image or start the camera." : "이미지를 선택하거나 카메라를 시작하세요.", []);
+  };
+  const stop = () => {
+    generation++;
+    stream?.getTracks().forEach(track => track.stop());
+    stream = null;
+    video.srcObject = null;
+  };
+  idle();
   $("#scannerFile").addEventListener("change", async () => {
+    stop();
+    const current = generation;
     const file = $("#scannerFile").files?.[0];
-    if (!file) return;
+    if (!file) return idle();
+    output.textContent = en ? "Scanning…" : "인식 중입니다.";
+    let bitmap;
     try {
-      const detector = await getDetector();
-      const bitmap = await createImageBitmap(file);
-      const items = await detector.detect(bitmap);
-      bitmap.close();
-      show(items);
-    } catch (error) {
-      output.innerHTML = errorBlock(error.message);
-    }
+      const reader = await getDetector();
+      bitmap = await createImageBitmap(file);
+      const items = await reader.detect(bitmap);
+      if (current === generation) show(items);
+    } catch {
+      if (current === generation) output.innerHTML = errorBlock(en ? "Could not scan this image." : "이미지를 인식하지 못했습니다.");
+    } finally { bitmap?.close(); }
   });
-  const scanFrame = async () => {
-    if (!scanning || !stream) return;
+  const scanFrame = async (reader, current) => {
+    if (current !== generation || !stream) return;
     try {
-      const detector = await getDetector();
-      const items = await detector.detect(video);
+      const items = await reader.detect(video);
+      if (current !== generation) return;
       if (items.length) {
         show(items);
         stop();
         return;
       }
-    } catch (_error) {
-      // Camera frames may not be ready yet.
+      setTimeout(() => scanFrame(reader, current), 180);
+    } catch {
+      if (current !== generation) return;
+      stop();
+      output.innerHTML = errorBlock(en ? "Camera scan failed. Try an image." : "카메라 인식에 실패했습니다. 이미지를 선택하세요.");
     }
-    requestAnimationFrame(scanFrame);
-  };
-  const stop = () => {
-    scanning = false;
-    stream?.getTracks().forEach((track) => track.stop());
-    stream = null;
-    video.srcObject = null;
   };
   $("#startScannerCamera").addEventListener("click", async () => {
+    stop();
+    const current = generation;
+    output.textContent = en ? "Starting camera…" : "카메라를 시작합니다.";
     try {
-      await getDetector();
-      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
+      const reader = await getDetector();
+      if (current !== generation) return;
+      const media = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
+      if (current !== generation) {
+        media.getTracks().forEach(track => track.stop());
+        return;
+      }
+      stream = media;
       video.srcObject = stream;
       await video.play();
-      scanning = true;
-      scanFrame();
-    } catch (error) {
-      output.innerHTML = errorBlock(`카메라 시작 실패: ${error.message}`);
+      if (current !== generation) return;
+      output.textContent = en ? "Point the camera at a code." : "코드가 카메라에 보이도록 맞춰 주세요.";
+      scanFrame(reader, current);
+    } catch {
+      if (current !== generation) return;
+      stop();
+      output.innerHTML = errorBlock(en ? "Check camera access or choose an image." : "카메라 권한을 확인하거나 이미지를 선택하세요.");
     }
   });
-  $("#stopScannerCamera").addEventListener("click", stop);
+  $("#stopScannerCamera").addEventListener("click", () => { stop(); idle(); });
   window.addEventListener("pagehide", stop);
 }
 

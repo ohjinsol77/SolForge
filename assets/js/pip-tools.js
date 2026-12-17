@@ -155,6 +155,7 @@
   };
   state.activeMemoId = state.memos[0]?.id || null;
 
+  let imageRevision = 0;
   let pipWindow = null;
   let tickHandle = null;
   let audioContext = null;
@@ -162,6 +163,16 @@
   init();
 
   function init() {
+    if (focusedTool && !els.toast) {
+      els.toast = document.createElement("div");
+      els.toast.className = "toast";
+      els.toast.setAttribute("role", "status");
+      document.body.append(els.toast);
+    }
+    if (focusedTool && !els.support && !("documentPictureInPicture" in window)) {
+      els.support = document.createElement("p");
+      $("#tool-workspace")?.prepend(els.support);
+    }
     if (available.memo && !state.memos.length) {
       const memo = createMemo(text.newMemo, "");
       state.memos.push(memo);
@@ -256,6 +267,11 @@
   }
 
   function bindImage() {
+    els.imageWidth.required = els.imageHeight.required = els.imageQuality.required = true;
+    for (const field of [els.imageWidth, els.imageHeight, els.imageFormat, els.imageQuality]) {
+      field.addEventListener("input", invalidateDownload);
+    }
+    invalidateDownload();
     els.imageFile.addEventListener("change", loadImageFile);
     els.imageWidth.addEventListener("input", () => syncImageSize("width"));
     els.imageHeight.addEventListener("input", () => syncImageSize("height"));
@@ -291,7 +307,7 @@
     const firstAvailable = Object.keys(available).find((name) => available[name]) || "clock";
     state.active = toolMeta[tool] && available[tool] ? tool : firstAvailable;
     $$("[data-pip-panel]", root).forEach((panel) => {
-      panel.hidden = panel.id !== `pip-${state.active}`;
+      panel.hidden = panel.id !== "tool-workspace" && panel.id !== `pip-${state.active}`;
     });
     if (els.list) {
       $$("[data-pip-target]", els.list).forEach((button) => {
@@ -553,13 +569,29 @@
     if (state.pipTool === "color") renderPip();
   }
 
+  function invalidateDownload() {
+    imageRevision++;
+    if (state.image.outputUrl) URL.revokeObjectURL(state.image.outputUrl);
+    state.image.outputUrl = "";
+    els.imageDownload.removeAttribute("href");
+    els.imageDownload.hidden = true;
+    els.imageQuality.disabled = els.imageFormat.value === "image/png";
+  }
+
   function loadImageFile() {
+    invalidateDownload();
+    if (state.image.sourceUrl) URL.revokeObjectURL(state.image.sourceUrl);
+    state.image.sourceUrl = "";
+    state.image.name = "";
+    els.imageResult.hidden = true;
+    els.imageWidth.value = els.imageHeight.value = "";
+    renderPip();
     const file = els.imageFile.files?.[0];
     if (!file) return;
     const url = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
-      if (state.image.sourceUrl) URL.revokeObjectURL(state.image.sourceUrl);
+      if (file !== els.imageFile.files?.[0]) return URL.revokeObjectURL(url);
       state.image = {
         name: file.name,
         sourceUrl: url,
@@ -576,7 +608,10 @@
       drawImageToCanvas(img, img.naturalWidth, img.naturalHeight, false);
       renderPip();
     };
-    img.onerror = () => URL.revokeObjectURL(url);
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      if (file === els.imageFile.files?.[0]) showToast(lang === "en" ? "Cannot read the image." : "이미지를 읽을 수 없습니다.");
+    };
     img.src = url;
   }
 
@@ -596,12 +631,16 @@
       showToast(text.imageMissing);
       return;
     }
+    if (![els.imageWidth, els.imageHeight, els.imageQuality].every(field => field.reportValidity())) return;
+    invalidateDownload();
+    const revision = imageRevision;
     const img = new Image();
     img.onload = () => {
+      if (revision !== imageRevision) return;
       const width = clamp(Number(els.imageWidth.value) || state.image.width, 1, 8000);
       const height = clamp(Number(els.imageHeight.value) || state.image.height, 1, 8000);
       drawImageToCanvas(img, width, height, true);
-      showToast(text.imageDone);
+
     };
     img.src = state.image.sourceUrl;
   }
@@ -616,16 +655,23 @@
     els.imageResult.hidden = false;
     state.image.width = width;
     state.image.height = height;
-    state.imageStats.textContent = `${state.image.name || "image"} · ${state.image.originalWidth || width}x${state.image.originalHeight || height} -> ${width}x${height}`;
+    els.imageStats.textContent = `${state.image.name || "image"} · ${state.image.originalWidth || width}x${state.image.originalHeight || height} -> ${width}x${height}`;
     if (downloadable) {
       const type = els.imageFormat.value || "image/png";
       const quality = clamp(Number(els.imageQuality.value) || 92, 10, 100) / 100;
+      const revision = imageRevision;
       canvas.toBlob((blob) => {
-        if (!blob) return;
+        if (revision !== imageRevision) return;
+        if (!blob || blob.type !== type) {
+          showToast(lang === "en" ? "Could not save the image. Try PNG." : "이미지를 저장할 수 없습니다. PNG로 다시 시도하세요.");
+          return;
+        }
         if (state.image.outputUrl) URL.revokeObjectURL(state.image.outputUrl);
         state.image.outputUrl = URL.createObjectURL(blob);
         const ext = type.split("/")[1].replace("jpeg", "jpg");
         els.imageDownload.href = state.image.outputUrl;
+        els.imageDownload.hidden = false;
+        showToast(text.imageDone);
         els.imageDownload.download = `solforge-resized.${ext}`;
         renderPip();
       }, type, quality);

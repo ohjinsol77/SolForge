@@ -26,6 +26,7 @@
   },
   "dependencies": {
     "@fullstackfamily/manseryeok": "^1.0.8",
+    "@zxing/library": "0.21.3",
     "acorn": "^8.17.0",
     "esptool-js": "0.6.1",
     "gifenc": "^1.0.3",

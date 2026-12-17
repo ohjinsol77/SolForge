@@ -70,21 +70,25 @@
   }
 
   async function loadAll(options = {}) {
+    options = { ...options, stale: false };
     setLoading(true);
     setStatus("공포탐욕 지수와 거래량 상위 코인을 불러오는 중입니다.", "info");
     try {
-      const [fngResult, marketResult, globalResult, sectorResult] = await Promise.all([
-        loadFearGreed(options),
-        loadMarkets(options),
-        loadGlobal(options).catch(() => null),
-        loadSectors(options).catch(() => [])
+      const results = await Promise.allSettled([
+        loadFearGreed(options), loadMarkets(options), loadGlobal(options), loadSectors(options)
       ]);
-      state.fng = fngResult;
-      state.coins = marketResult;
-      state.global = globalResult;
-      state.sectors = sectorResult;
+      const keys = ["fng", "coins", "global", "sectors"];
+      const missing = [];
+      results.forEach((result, index) => {
+        const value = result.value;
+        const key = keys[index];
+        if (key === "global" ? Number.isFinite(value?.marketCapUsd) : value?.length) state[key] = value;
+        else missing.push(uiText(key));
+      });
       renderAll();
-      setStatus("최신 시장 데이터를 표시합니다.", "success");
+      if (missing.length) setStatus(uiText("missing") + missing.join(", "), missing.length === keys.length ? "error" : "warn");
+      else if (options.stale) setStatus(uiText("stale"), "warn");
+      else setStatus("최신 시장 데이터를 표시합니다.", "success");
     } catch (error) {
       renderAll();
       setStatus(error.message || "시장 데이터를 불러오지 못했습니다. 잠시 후 다시 시도하세요.", "error");
@@ -155,7 +159,23 @@
       return { data: local.data, fromCache: true };
     }
     if (inFlight.has(cacheKey)) return inFlight.get(cacheKey);
-    const request = fetch(url, { headers: { accept: "application/json" } })
+    const direct = {
+      [COINGECKO_GLOBAL]: "https://api.coingecko.com/api/v3/global",
+      [COINGECKO_CATEGORIES]: "https://api.coingecko.com/api/v3/coins/categories"
+    }[url];
+    const request = (async () => {
+      const get = endpoint => fetch(endpoint, {
+        headers: { accept: "application/json" }, signal: AbortSignal.timeout(12000),
+        credentials: "omit", referrerPolicy: "no-referrer"
+      });
+      try {
+        const response = await get(url);
+        if (response.ok || !direct) return response;
+      } catch (error) {
+        if (!direct) throw error;
+      }
+      return get(direct);
+    })()
       .then(async (response) => {
         if (!response.ok) throw new Error(`API 오류: HTTP ${response.status}`);
         const data = await response.json();
@@ -166,7 +186,7 @@
         const stale = readCache(cacheKey);
         if (stale) {
           memoryCache.set(cacheKey, stale);
-          setStatus("API 호출에 실패해 저장된 최근 데이터를 표시합니다.", "warn");
+          options.stale = true;
           return { data: stale.data, fromCache: true, stale: true };
         }
         throw error;
@@ -296,7 +316,7 @@
     const quantity = readNumber("#cryptoPositionQuantity");
     const price = readNumber("#cryptoPositionPrice");
     const feeRate = readNumber("#cryptoPositionFee") / 100;
-    if (!(cost > 0 && quantity > 0 && price >= 0) || feeRate < 0 || feeRate >= 1) {
+    if (!(cost > 0 && quantity > 0 && price >= 0) || !Number.isFinite(feeRate) || feeRate < 0 || feeRate >= 1) {
       root.innerHTML = `<div class="result-card"><span>${escapeHtml(uiText("positionInput"))}</span><strong>-</strong></div>`;
       return;
     }
@@ -328,7 +348,7 @@
   }
 
   function readNumber(selector) {
-    const value = Number($(selector)?.value);
+    const value = $(selector)?.valueAsNumber;
     return Number.isFinite(value) ? value : NaN;
   }
 
@@ -517,6 +537,12 @@
   function uiText(key) {
     const english = document.documentElement.lang === "en";
     const messages = {
+      fng: english ? "Fear & Greed" : "공포탐욕 지수",
+      coins: english ? "Coin prices" : "코인 시세",
+      global: english ? "Global market" : "전체 시장",
+      sectors: english ? "Sectors" : "섹터",
+      missing: english ? "Could not update: " : "업데이트하지 못한 항목: ",
+      stale: english ? "Some results use previously saved data." : "일부 항목은 이전에 저장한 데이터입니다.",
       updated: english ? "Updated" : "업데이트",
       globalUnavailable: english ? "Global market data is unavailable." : "전체 시장 데이터를 불러오지 못했습니다.",
       sectorVolume: english ? "24h volume" : "24시간 거래량",
@@ -541,6 +567,7 @@
   }
 
   function numberOrNull(value) {
+    if (value == null || value === "") return null;
     const number = Number(value);
     return Number.isFinite(number) ? number : null;
   }

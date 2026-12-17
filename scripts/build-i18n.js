@@ -684,6 +684,10 @@ cleanDist();
 copyDir(path.join(ROOT, "assets"), path.join(DIST, "assets"));
 writeFavicon();
 transformJsForRuntimeI18n(collectJsTranslations());
+// Keep the scanner fallback local and outside the translation transform.
+const zxingDir = path.join(ROOT, "node_modules", "@zxing", "library");
+fs.copyFileSync(path.join(zxingDir, "umd", "index.min.js"), path.join(DIST, "assets", "js", "zxing.min.js"));
+fs.copyFileSync(path.join(zxingDir, "LICENSE"), path.join(DIST, "assets", "js", "zxing-LICENSE.txt"));
 buildPages();
 writeEnglishToolCopyAsset(toolCatalog);
 buildToolPages(toolCatalog);

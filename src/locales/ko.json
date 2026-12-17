@@ -1034,7 +1034,7 @@
   "tools.advanced-toolbox.text.0158": "결과",
   "tools.advanced-toolbox.text.0159": "장치",
   "tools.advanced-toolbox.text.0160": "바코드·QR 스캐너",
-  "tools.advanced-toolbox.text.0161": "BarcodeDetector 지원 브라우저에서 이미지 파일이나 카메라 화면의 코드를 감지합니다.",
+  "tools.advanced-toolbox.text.0161": "이미지 파일이나 카메라 화면에서 QR 코드와 바코드를 기기 안에서 인식합니다.",
   "tools.advanced-toolbox.text.0162": "코드 이미지 선택",
   "tools.advanced-toolbox.text.0163": "또는 아래 버튼으로 카메라를 시작하세요.",
   "tools.advanced-toolbox.text.0164": "카메라 시작",

@@ -69,8 +69,24 @@
     ];
     calculators.forEach(([selector, ids, render]) => {
       if (!$(selector)) return;
-      bind(ids, render);
-      render();
+      const update = () => {
+        const fields = ids.map(id => document.getElementById(id)).filter(field => field.type === "number");
+        const invalid = fields.map(field => {
+          const value = field.valueAsNumber;
+          const bad = !Number.isFinite(value) || value <= 0 || field.validity.rangeOverflow ||
+            field.validity.rangeUnderflow || (["raidDisks", "aspectW", "aspectH", "aspectNewW", "ppiW", "ppiH"].includes(field.id) && !Number.isInteger(value));
+          field.setAttribute("aria-invalid", String(bad));
+          return bad;
+        }).some(Boolean);
+        if (invalid) {
+          $(selector).innerHTML = resultBlock(document.documentElement.lang === "en" ? "Check the positive input values." : "0보다 큰 유효한 값을 입력하세요.", "");
+          return;
+        }
+        render();
+      };
+      const run = selector === "#crosshairCanvas" || selector === "#circleOutput" ? render : update;
+      bind(ids, run);
+      run();
     });
     if ($("#generateTags")) {
       $("#generateTags").addEventListener("click", gamertag);
@@ -301,6 +317,11 @@
       10: Math.floor(disks / 2) * size
     }[level];
     const min = { 0: 2, 1: 2, 5: 3, 6: 4, 10: 4 }[level];
+    if (level === "10" && disks >= 4 && disks % 2) {
+      $("#raidResult").innerHTML = resultBlock("RAID 10", document.documentElement.lang === "en"
+        ? "This mirrored-pair calculation needs an even disk count." : "디스크를 2개씩 묶는 방식입니다. 짝수 개를 입력하세요.");
+      return;
+    }
     $("#raidResult").innerHTML = resultBlock(disks < min ? "디스크 부족" : `${format(usable, 2)} TB`, `RAID ${level}`, [["최소 디스크", min], ["원시 용량", `${format(disks * size, 2)} TB`]]);
   }
 

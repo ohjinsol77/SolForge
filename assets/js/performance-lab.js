@@ -182,6 +182,10 @@
   }
 
   function bandwidth() {
+    if (!($("#bwSize").valueAsNumber > 0 && $("#bwMbps").valueAsNumber > 0)) {
+      $("#bwResult").textContent = document.documentElement.lang === "en" ? "Enter a positive size and speed." : "크기와 속도에 0보다 큰 값을 입력하세요.";
+      return;
+    }
     const mb = positive("#bwSize") * Number($("#bwUnit").value);
     const mbps = positive("#bwMbps");
     const seconds = mb * 8 / mbps;

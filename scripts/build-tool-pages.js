@@ -423,7 +423,7 @@ function extractElementById(html, id) {
 }
 
 function elementRangesByClass(html, tagName, className) {
-  const open = new RegExp(`<${tagName}\\b[^>]*\\bclass="[^"]*\\b${escapeRegExp(className)}\\b[^"]*"[^>]*>`, "gi");
+  const open = new RegExp(`<${tagName}\\b[^>]*\\sclass="(?:[^"]*\\s)?${escapeRegExp(className)}(?:\\s[^"]*)?"[^>]*>`, "gi");
   const ranges = [];
   let match;
   while ((match = open.exec(html))) {
@@ -666,7 +666,7 @@ const englishToolCopyOverrides = {
   "right-cps-test": { title: "Right-Click CPS Test" },
   "scanner-tool": {
     title: "Barcode and QR Scanner",
-    description: "Use BarcodeDetector in a supported browser to scan a code from an image or camera preview."
+    description: "Scan barcodes and QR codes locally from an image or camera preview."
   },
   "school-years": {
     title: "Korean School Year Calculator",
