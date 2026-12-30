@@ -14,7 +14,7 @@
     clearedAll: "All button names, shortcuts, long-press actions, and images have been reset.",
     confirmClearAll: "Reset all button names, shortcuts, long-press actions, and images?",
     settingsLabel: "Settings",
-    settingsLocked: "The Settings button is fixed and cannot be edited.",
+    settingsLocked: "OBD and Settings are fixed. Choose OBD readings on the board.",
     unset: "Not assigned",
     page: "PAGE",
     pageChanged: "selected.",
@@ -57,7 +57,7 @@
     clearedAll: "모든 버튼의 기능명·키 조합·길게 누르기 동작·이미지를 초기화했습니다.",
     confirmClearAll: "모든 버튼의 기능명·키 조합·길게 누르기 동작·이미지를 초기화할까요?",
     settingsLabel: "설정",
-    settingsLocked: "설정 버튼은 고정되어 있어 수정할 수 없습니다.",
+    settingsLocked: "OBD와 설정은 고정 버튼입니다. 표시 항목은 보드에서 선택하세요.",
     unset: "미설정",
     page: "페이지",
     pageChanged: "로 이동했습니다.",
@@ -132,7 +132,7 @@
   const settingsPageIndex = 2;
   const settingsButtonIndex = 5;
   const settingsIconId = "settings";
-  const isSettingsButton = (pageIndex, buttonIndex) => pageIndex === settingsPageIndex && buttonIndex === settingsButtonIndex;
+  const isFixedButton = (pageIndex, buttonIndex) => pageIndex === settingsPageIndex && (buttonIndex === 4 || buttonIndex === settingsButtonIndex);
   const defaultAssignments = [
     [["Win", "H"], ["Win", "B"], ["F"], ["Win", "M"], ["L"], ["Alt", "Arrow Left"]],
     [[], [], [], [], [], []],
@@ -141,78 +141,29 @@
   const defaultPageIcons = [
     ["home", "chrome", "fullscreen", "tmap", "replay-10", "back"],
     defaultIconIds,
-    defaultIconIds
+    [...defaultIconIds.slice(0, 4), "car", settingsIconId]
   ];
 
   const buttonThemes = new Map([
     ["classic", {
-      screen: ["#070b12", "#101824"],
-      text: "#f8fafc",
-      pageDot: "#38bdf8",
-      pageDotInactive: "#6b7280",
-      cardActive: ["#20334a", "#152a40"],
-      cardIdle: ["#1b2532", "#131c27"],
-      cardBorder: "#475569",
-      cardActiveBorder: "#38bdf8",
-      settingsText: "#38bdf8",
-      emptyText: "#64748b",
-      iconPlate: null,
-      footer: "#151d29",
-      tabActive: "#0759b7",
-      tabActiveBorder: "#1687ff",
-      tabIdle: "#1a2431",
-      tabIdleBorder: "#344154",
-      tabText: "#f8fafc",
-      tabInactiveText: "#536172",
-      radius: 12,
-      shadowBlur: 0,
-      iconColors: ["#38bdf8", "#fb5c7c", "#4ade55", "#facc15", "#a66df4", "#22d3ee"]
+      screen: "#071322", text: "#f5fbff", pageDot: "#65d4ff",
+      cardActive: "#165489", cardIdle: "#162e47", cardBorder: "#467197",
+      tabActive: "#1070bc", tabIdle: "#102338", tabText: "#ffffff", tabInactiveText: "#c6dbee"
     }],
     ["light", {
-      screen: ["#f7fafc", "#e5edf5"],
-      text: "#172338",
-      pageDot: "#2563eb",
-      pageDotInactive: "#a5b4c4",
-      cardActive: ["#ffffff", "#e8f2ff"],
-      cardIdle: ["#ffffff", "#edf3f8"],
-      cardBorder: "#b7c8d8",
-      cardActiveBorder: "#2879d0",
-      settingsText: "#1d4ed8",
-      emptyText: "#718096",
-      iconPlate: "#2563eb",
-      footer: "#d8e4ee",
-      tabActive: "#2563eb",
-      tabActiveBorder: "#60a5fa",
-      tabIdle: "#f8fbfd",
-      tabIdleBorder: "#b7c8d8",
-      tabText: "#ffffff",
-      tabInactiveText: "#334155",
-      radius: 15,
-      shadowBlur: 7,
-      iconColors: ["#0369a1", "#be123c", "#15803d", "#a16207", "#7e22ce", "#0e7490"]
+      screen: "#d8e3ee", text: "#0b1b30", pageDot: "#064fa4",
+      cardActive: "#b4d9ff", cardIdle: "#ffffff", cardBorder: "#809cb8",
+      tabActive: "#084d98", tabIdle: "#f3f8fd", tabText: "#ffffff", tabInactiveText: "#283f5a"
     }],
     ["dark", {
-      screen: ["#090a13", "#171326"],
-      text: "#f5f3ff",
-      pageDot: "#c084fc",
-      pageDotInactive: "#655d7c",
-      cardActive: ["#302650", "#19182f"],
-      cardIdle: ["#211d36", "#141322"],
-      cardBorder: "#4a4565",
-      cardActiveBorder: "#c084fc",
-      settingsText: "#67e8f9",
-      emptyText: "#817b9b",
-      iconPlate: null,
-      footer: "#0d0d19",
-      tabActive: "#6d28d9",
-      tabActiveBorder: "#c084fc",
-      tabIdle: "#171426",
-      tabIdleBorder: "#413a5b",
-      tabText: "#ffffff",
-      tabInactiveText: "#8c85a4",
-      radius: 16,
-      shadowBlur: 9,
-      iconColors: ["#67e8f9", "#fb7185", "#86efac", "#fde68a", "#d8b4fe", "#5eead4"]
+      screen: "#100e1b", text: "#fbf8ff", pageDot: "#d4baff",
+      cardActive: "#543d82", cardIdle: "#29233e", cardBorder: "#685c86",
+      tabActive: "#6940bc", tabIdle: "#211c33", tabText: "#ffffff", tabInactiveText: "#ded3fa"
+    }],
+    ["amber", {
+      screen: "#0b0e12", text: "#fafbff", pageDot: "#ffbd52",
+      cardActive: "#ffbd52", cardIdle: "#242a31", cardBorder: "#495360",
+      tabActive: "#ffbd52", tabIdle: "#171c22", tabText: "#151719", tabInactiveText: "#c7cdd5"
     }]
   ]);
   const buttonThemeStorageKey = "solforge-grand-koleos-button-theme";
@@ -283,7 +234,7 @@
     }
     return image;
   }
-  function drawCanvasIcon(iconId, centerX, centerY, size = 30) {
+  function drawCanvasIcon(iconId, centerX, centerY, size = 30, color) {
     const image = getIconImage(iconId);
     if (!image.complete || !image.naturalWidth) return;
     if (["tmap", "youtube", "chrome"].includes(iconId)) {
@@ -294,7 +245,7 @@
     tint.clearRect(0, 0, 64, 64);
     tint.drawImage(image, 0, 0, 64, 64);
     tint.globalCompositeOperation = "source-in";
-    tint.fillStyle = (buttonThemes.get(buttonTheme) || buttonThemes.get("classic")).pageDot;
+    tint.fillStyle = color || (buttonThemes.get(buttonTheme) || buttonThemes.get("classic")).pageDot;
     tint.fillRect(0, 0, 64, 64);
     tint.globalCompositeOperation = "source-over";
     context.drawImage(iconTintCanvas, centerX - size / 2, centerY - size / 2, size, size);
@@ -399,7 +350,7 @@
   }
 
   function displayButtonName(page, button) {
-    if (isSettingsButton(page, button)) return copy.settingsLabel;
+    if (isFixedButton(page, button)) return button === 4 ? "OBD" : copy.settingsLabel;
     return pageStates[page].labels[button].trim() || iconLabel(pageStates[page].icons[button]);
   }
 
@@ -522,7 +473,7 @@
   }
 
   function selectButton(index, revealIconEditor = true) {
-    if (isSettingsButton(activePage, index)) {
+    if (isFixedButton(activePage, index)) {
       status.textContent = copy.settingsLocked;
       return;
     }
@@ -545,8 +496,8 @@
   function renderAssignmentSummary() {
     const assignments = currentAssignments();
     assignmentList.innerHTML = assignments.map((_keys, index) => {
-      if (isSettingsButton(activePage, index)) {
-        return `<button type="button" class="locked" data-gk-button="${index}" disabled aria-disabled="true"><span>${escapeHtml(copy.settingsLabel)}</span><strong>${escapeHtml(copy.settingsLabel)}</strong></button>`;
+      if (isFixedButton(activePage, index)) {
+        return `<button type="button" class="locked" data-gk-button="${index}" disabled aria-disabled="true"><span>${escapeHtml(displayButtonName(activePage, index))}</span><strong>${escapeHtml(displayButtonName(activePage, index))}</strong></button>`;
       }
       return `<button type="button" class="${index === activeButton ? "active" : ""}" data-gk-button="${index}" aria-pressed="${index === activeButton}"><span>${escapeHtml(displayButtonName(activePage, index))}</span><strong>${escapeHtml(comboText(index))}</strong></button>`;
     }).join("");
@@ -658,7 +609,7 @@
   }
 
   function fittedLabel(ctx, text, maxWidth) {
-    ctx.font = `600 18px ${labelFont}`;
+    ctx.font = `700 19px ${labelFont}`;
     if (ctx.measureText(text).width <= maxWidth) return text;
     const characters = Array.from(text);
     while (characters.length && ctx.measureText(characters.join("") + "…").width > maxWidth) characters.pop();
@@ -769,7 +720,7 @@
 
   function renderPreview() {
     const theme = buttonThemes.get(buttonTheme) || buttonThemes.get("classic");
-    context.fillStyle = theme.screen[0];
+    context.fillStyle = theme.screen;
     context.fillRect(0, 0, 480, 272);
 
     context.textAlign = "center";
@@ -777,12 +728,12 @@
     context.fillStyle = theme.text;
     context.font = "800 16px Inter, Arial, sans-serif";
 
-    const outerX = 15;
-    const outerY = 14;
-    const columnGap = 10;
+    const outerX = 10;
+    const outerY = 9;
+    const columnGap = 8;
     const rowGap = 8;
     const buttonWidth = Math.floor((480 - outerX * 2 - columnGap * 2) / 3);
-    const buttonHeight = 94;
+    const buttonHeight = 96;
     buttonBoxes.length = 0;
 
     const drawPage = (pageIndex, offset) => {
@@ -798,29 +749,47 @@
       const y = outerY + row * (buttonHeight + rowGap);
       if (pageIndex === activePage) buttonBoxes.push({ x, y, width: buttonWidth, height: buttonHeight });
 
-      const isFixed = isSettingsButton(pageIndex, index);
+      const isFixed = isFixedButton(pageIndex, index);
       const isActive = pageIndex === activePage && index === activeButton && !isFixed;
       const pressOffset = pageIndex === activePage && buttonPressIndex === index && !isFixed ? 2 * buttonPressProgress : 0;
       const paintY = y + pressOffset;
       const paintHeight = buttonHeight - pressOffset;
       context.save();
       roundedRect(context, x, paintY, buttonWidth, paintHeight, 14);
-      context.fillStyle = isActive ? theme.cardActive[0] : theme.cardIdle[0];
+      context.fillStyle = isActive ? theme.cardActive : theme.cardIdle;
       context.fill();
-      if (isActive) {
-        context.lineWidth = 1;
-        context.strokeStyle = theme.cardActiveBorder;
-        context.stroke();
-      }
+      context.lineWidth = isActive ? 2 : 1;
+      context.strokeStyle = isActive ? theme.pageDot : theme.cardBorder;
+      context.stroke();
       context.restore();
 
-      drawCanvasIcon(isFixed ? settingsIconId : pageStates[pageIndex].icons[index], x + buttonWidth / 2, y + 30 + pressOffset * 0.5, 32);
-
+      const amber = buttonTheme === "amber";
+      const ink = amber && isActive ? theme.tabText : theme.text;
+      const cx = x + buttonWidth / 2, cy = y + 29 + pressOffset;
+      const icon = pageStates[pageIndex].icons[index];
+      if (pageIndex === 2 && index === 4) {
+        context.save();
+        context.strokeStyle = amber ? ink : theme.pageDot;
+        context.lineWidth = 2.5;
+        context.beginPath();
+        context.arc(cx, cy, 16, 2.47, 6.96);
+        context.closePath();
+        context.stroke();
+        context.strokeStyle = amber && isActive ? ink : theme.pageDot;
+        context.lineCap = "round";
+        context.beginPath();
+        context.moveTo(cx, cy + 3);
+        context.lineTo(cx + 8, cy - 7);
+        context.stroke();
+        context.restore();
+      } else {
+        drawCanvasIcon(icon, cx, cy, ["chrome", "tmap", "youtube"].includes(icon) ? 32 : 40, amber ? ink : theme.pageDot);
+      }
       const label = fittedLabel(context, displayButtonName(pageIndex, index), 128);
-      context.fillStyle = theme.text;
-      context.fillText(label, x + buttonWidth / 2, y + 67 + pressOffset);
+      context.fillStyle = ink;
+      context.fillText(label, x + buttonWidth / 2, y + 66 + pressOffset);
       if (!isFixed && pageStates[pageIndex].holdModes[index]) {
-        context.fillStyle = theme.pageDot;
+        context.fillStyle = amber ? ink : theme.pageDot;
         roundedRect(context, x + buttonWidth / 2 - 9, y + 84, 18, 2, 1);
         context.fill();
       }
@@ -831,21 +800,17 @@
     if (slideOffset < 0 && activePage < 2) drawPage(activePage + 1, slideOffset + 480);
     if (slideOffset > 0 && activePage > 0) drawPage(activePage - 1, slideOffset - 480);
 
-    context.fillStyle = theme.screen[0];
+    context.fillStyle = theme.screen;
     context.fillRect(0, 212, 480, 60);
-    const bottomItems = pageStates.map((_page, index) => ({ x: 12 + index * 156, width: 144, label: displayPageName(index), type: "page", pageIndex: index, active: activePage === index }));
+    const bottomItems = pageStates.map((_page, index) => ({ x: 10 + index * 156, width: 148, label: displayPageName(index), type: "page", pageIndex: index, active: activePage === index }));
     navigationBoxes.length = 0;
     bottomItems.forEach((item) => {
-      roundedRect(context, item.x, 224, item.width, 38, 10);
-      context.fillStyle = item.active ? theme.cardActive[0] : theme.screen[0];
+      roundedRect(context, item.x, 217, item.width, 46, 10);
+      context.fillStyle = item.active ? theme.tabActive : theme.tabIdle;
       context.fill();
-      context.fillStyle = item.active ? theme.text : theme.emptyText;
-      context.fillText(fittedLabel(context, item.label, 128), item.x + item.width / 2, 243);
-      if (item.active) {
-        context.fillStyle = theme.pageDot;
-        context.fillRect(item.x + item.width / 2 - 12, 264, 24, 2);
-      }
-      navigationBoxes.push({ x: item.x, y: 220, width: item.width, height: 48, type: item.type, pageIndex: item.pageIndex, disabled: item.disabled });
+      context.fillStyle = item.active ? theme.tabText : theme.tabInactiveText;
+      context.fillText(fittedLabel(context, item.label, 128), item.x + item.width / 2, 240);
+      navigationBoxes.push({ x: item.x, y: 217, width: item.width, height: 46, type: item.type, pageIndex: item.pageIndex, disabled: item.disabled });
     });
   }
 
@@ -960,7 +925,7 @@
     if (transitioning || pointerState || event.button > 0) return;
     const point = canvasPoint(event);
     pointerState = { id: event.pointerId, start: point, dx: 0, dy: 0, swiping: false, cancelled: false, started: performance.now(), button: buttonIndexAtPoint(point) };
-    if (pointerState.button >= 0 && !isSettingsButton(activePage, pointerState.button)) animateButtonPress(pointerState.button, 1);
+    if (pointerState.button >= 0 && !isFixedButton(activePage, pointerState.button)) animateButtonPress(pointerState.button, 1);
     preview.setPointerCapture?.(event.pointerId);
     preview.classList.add("dragging");
   });
@@ -1110,14 +1075,16 @@
     view.setUint32(0, 0x4B474653, true);
     view.setUint16(4, 2, true);
     view.setUint16(6, payloadSize, true);
-    view.setUint32(12, 0, true);
+    // Bind a fresh upload to the theme without changing the 44 KiB layout.
+    const nonce = crypto.getRandomValues(new Uint32Array(1))[0] & 0x00fffffc;
+    view.setUint32(12, 0x54000000 | nonce | [...buttonThemes.keys()].indexOf(buttonTheme), true);
 
     let pageOffset = 16;
     pageStates.forEach((page, pageIndex) => {
       writeFixedUtf8(config, pageOffset, pageNameBytes, displayPageName(pageIndex));
       let buttonOffset = pageOffset + pageNameBytes;
       page.assignments.forEach((assignments, buttonIndex) => {
-        const isFixed = isSettingsButton(pageIndex, buttonIndex);
+        const isFixed = isFixedButton(pageIndex, buttonIndex);
         writeFixedUtf8(config, buttonOffset, comboLabelBytes, displayButtonName(pageIndex, buttonIndex));
         const keys = [];
         const media = [];
@@ -1137,7 +1104,7 @@
         config[buttonOffset + comboLabelBytes] = keys.length;
         keys.forEach((code, index) => { config[buttonOffset + comboLabelBytes + 1 + index] = code; });
         view.setUint16(buttonOffset + comboLabelBytes + 1 + storedKeyCount, media[0] || 0, true);
-        config[buttonOffset + comboLabelBytes + 1 + storedKeyCount + 2] = isFixed ? 26 : (iconById.get(page.icons[buttonIndex])?.code || 0);
+        config[buttonOffset + comboLabelBytes + 1 + storedKeyCount + 2] = (iconById.get(page.icons[buttonIndex])?.code || 0);
         buttonOffset += buttonBytes;
       });
       pageOffset += pageBytes;
@@ -1156,7 +1123,7 @@
     pageStates.forEach((page, p) => {
       page.holds.forEach((keys, b) => {
         const offset = actionsOffset + (p * 6 + b) * 12;
-        const fixed = isSettingsButton(p, b);
+        const fixed = isFixedButton(p, b);
         const mode = fixed || (page.holdModes[b] === 1 && !keys.length) ? 0 : page.holdModes[b];
         const keyboard = fixed ? [] : keys.filter((key) => !consumerCodes.has(key)).map(keyboardCode);
         const media = fixed ? [] : keys.filter((key) => consumerCodes.has(key));

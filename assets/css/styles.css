@@ -5995,7 +5995,7 @@ th {
 
 .gk-button-theme-options {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.55rem;
 }
 
@@ -6076,6 +6076,8 @@ th {
   color: #2563eb;
   background: linear-gradient(145deg, #ffffff, #cfe1f2);
 }
+
+.gk-theme-swatch-amber { color: #ffbd52; background: #242a31; }
 
 .gk-theme-swatch-dark {
   color: #c084fc;

@@ -1,6 +1,6 @@
 {
   "name": "SolForge Touch Keyboard",
-  "version": "2026.09.14-smooth-touch-actions",
+  "version": "2026.12.17-graphite-amber",
   "chip": "ESP32-S3",
   "board": "ESP32-4827S043C",
   "display": "JC4827W543C",
@@ -10,8 +10,8 @@
   "configAddress": 3211264,
   "configSize": 45056,
   "interactionVersion": 1,
-  "sourceSha256": "682ed3a84e1139dbb25f4310ce229fad53373b7b4fe56cc55a5cef60d090b88e",
-  "sourceTreeSha256": "1867fe7efeda306857ebc8451dca833d620c409c03f48cf95afa6582b1b79cd1",
+  "sourceSha256": "382da707d3ff5fb86d404e7956e488467b35c0379cba867094c49e90aac5d94c",
+  "sourceTreeSha256": "5dd0718b817363d22a053d9df5194080d73ab921e980e7e2448a00d581c633fb",
   "files": [
     {
       "path": "bootloader.bin",
@@ -34,8 +34,8 @@
     {
       "path": "grand-koleos-macro.bin",
       "address": 65536,
-      "size": 1737504,
-      "sha256": "42d5929f669c9c6a75814f10efd089410c83368cc61e93307893eafb51702a40"
+      "size": 2048336,
+      "sha256": "eab773ee0528e92021460dee94220fe335f62b54370d38a6ab7715678309c6b9"
     }
   ]
 }

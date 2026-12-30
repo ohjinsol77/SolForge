@@ -17,6 +17,7 @@
 #include "USBHIDConsumerControl.h"
 #include "USBHIDKeyboard.h"
 #include "TAMC_GT911.h"
+#include "ObdLink.h"
 
 // Change this if the touch axes need to be mirrored or swapped.
 #define TOUCH_ROTATION ROTATION_INVERTED
@@ -37,10 +38,10 @@ static constexpr uint16_t kAutoOffChoices[7] = {10, 30, 60, 180, 300, 600, 0};
 static const char *const kAutoOffLabels[7] = {"10초", "30초", "1분", "3분", "5분", "10분", "OFF"};
 static const char *const kAutoOffLabelsEn[7] = {"10s", "30s", "1m", "3m", "5m", "10m", "OFF"};
 static constexpr bool kTouchDiagnosticMode = false;
-static constexpr int16_t kTopLayoutH = 14;
-static constexpr int16_t kBottomMargin = 62;
-static constexpr int16_t kSideMargin = 15;
-static constexpr int16_t kColumnGap = 10;
+static constexpr int16_t kTopLayoutH = 9;
+static constexpr int16_t kBottomMargin = 63;
+static constexpr int16_t kSideMargin = 10;
+static constexpr int16_t kColumnGap = 8;
 static constexpr int16_t kRowGap = 8;
 static constexpr int16_t kSwipeThreshold = 48;
 static constexpr int16_t kSwipeIntentThreshold = 12;
@@ -65,7 +66,7 @@ static bool bootGifSkippedAfterCrash = false;
 
 Arduino_DataBus *bus = new Arduino_ESP32QSPI(
     45 /* cs */, 47 /* sck */, 21 /* d0 */, 48 /* d1 */, 40 /* d2 */, 39 /* d3 */);
-Arduino_G *panel = new Arduino_NV3041A(bus, GFX_NOT_DEFINED /* RST */, 0 /* rotation */, true /* IPS */);
+Arduino_TFT *panel = new Arduino_NV3041A(bus, GFX_NOT_DEFINED /* RST */, 0 /* rotation */, true /* IPS */);
 Arduino_GFX *gfx = new Arduino_Canvas(kDefaultScreenWidth, kDefaultScreenHeight, panel);
 
 TAMC_GT911 touch(kTouchSdaPin, kTouchSclPin, kTouchIntPin, kTouchRstPin, kDefaultScreenWidth, kDefaultScreenHeight);
@@ -107,7 +108,8 @@ static_assert(sizeof(StoredButtonConfig) == 60, "StoredButtonConfig layout chang
 static_assert(sizeof(StoredPageConfig) == 400, "StoredPageConfig layout changed");
 static_assert(sizeof(StoredTouchConfig) == 1216, "StoredTouchConfig layout changed");
 
-static StoredTouchConfig storedConfig;
+static const StoredTouchConfig *storedConfig = nullptr;
+static StoredTouchConfig *legacyCopy = nullptr; // Only if flash mapping is unavailable.
 static bool storedConfigValid = false;
 
 struct __attribute__((packed)) StoredHoldAction {
@@ -223,7 +225,7 @@ static uint32_t feedbackUntilMs = 0;
 static int8_t feedbackButton = -1;
 static uint8_t holdProgress = 0;
 
-enum class SettingsScreen : uint8_t { Off = 0, Menu, Brightness, Theme, AutoOff, Orientation, RebootConfirm };
+enum class SettingsScreen : uint8_t { Off = 0, Menu, Brightness, Theme, AutoOff, Orientation, RebootConfirm, Obd };
 static SettingsScreen settingsScreen = SettingsScreen::Off;
 static uint8_t backlightLevel = 8;
 static uint8_t autoOffIndex = kDefaultAutoOffIndex;
@@ -272,60 +274,69 @@ static uint32_t fnv1a32(const uint8_t *data, size_t length) {
   return hash;
 }
 
+static void clearStoredConfig() {
+  if (legacyCopy) free(legacyCopy);
+  else if (storedConfig) esp_partition_munmap(interactionMapping);
+  legacyCopy = nullptr;
+  storedConfig = nullptr;
+  interactionConfig = nullptr;
+  storedConfigValid = interactionConfigValid = false;
+}
+
 static void loadStoredConfig() {
-  storedConfigValid = false;
-  interactionConfigValid = false;
-  if (interactionConfig != nullptr) {
-    esp_partition_munmap(interactionMapping);
-    interactionConfig = nullptr;
-  }
+  clearStoredConfig();
   const esp_partition_t *partition = esp_partition_find_first(
       ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, nullptr);
-  if (partition == nullptr || partition->size < sizeof(storedConfig)) {
-    Serial.println("touch config partition unavailable");
-    return;
+  constexpr size_t baseSize = sizeof(StoredTouchConfig);
+  constexpr size_t totalSize = baseSize + sizeof(InteractionConfig);
+  if (!partition || partition->size < baseSize) return;
+  const size_t length = partition->size >= totalSize ? totalSize : baseSize;
+  const void *mapped = nullptr;
+  if (esp_partition_mmap(partition, 0, length, ESP_PARTITION_MMAP_DATA, &mapped, &interactionMapping) == ESP_OK) {
+    storedConfig = static_cast<const StoredTouchConfig *>(mapped);
+    if (length == totalSize) {
+      interactionConfig = reinterpret_cast<const InteractionConfig *>(static_cast<const uint8_t *>(mapped) + baseSize);
+    }
+  } else {
+    legacyCopy = static_cast<StoredTouchConfig *>(malloc(baseSize));
+    if (!legacyCopy || esp_partition_read(partition, 0, legacyCopy, baseSize) != ESP_OK) {
+      clearStoredConfig();
+      return;
+    }
+    storedConfig = legacyCopy;
   }
-  if (esp_partition_read(partition, 0, &storedConfig, sizeof(storedConfig)) != ESP_OK) {
-    Serial.println("touch config read failed");
-    return;
-  }
-  const size_t payloadSize = sizeof(storedConfig.pages);
-  const uint32_t checksum = fnv1a32(reinterpret_cast<const uint8_t *>(storedConfig.pages), payloadSize);
-  if (storedConfig.magic != kConfigMagic || storedConfig.version != kConfigVersion ||
-      storedConfig.payloadSize != payloadSize || storedConfig.checksum != checksum) {
+  const size_t payloadSize = sizeof(storedConfig->pages);
+  const uint32_t checksum = fnv1a32(reinterpret_cast<const uint8_t *>(storedConfig->pages), payloadSize);
+  if (storedConfig->magic != kConfigMagic || storedConfig->version != kConfigVersion ||
+      storedConfig->payloadSize != payloadSize || storedConfig->checksum != checksum) {
+    clearStoredConfig();
     Serial.println("touch config invalid; using firmware defaults");
     return;
   }
-  // Keep masks in memory-mapped flash, preserving RAM for the display framebuffer.
-  const void *mapped = nullptr;
-  if (partition->size >= sizeof(storedConfig) + sizeof(InteractionConfig) &&
-      esp_partition_mmap(partition, 0, sizeof(storedConfig) + sizeof(InteractionConfig),
-                         ESP_PARTITION_MMAP_DATA, &mapped, &interactionMapping) == ESP_OK) {
-    interactionConfig = reinterpret_cast<const InteractionConfig *>(static_cast<const uint8_t *>(mapped) + sizeof(storedConfig));
+  // Validate the read-only layout before exposing strings or macro counts.
+  for (const auto &page : storedConfig->pages) {
+    if (!memchr(page.name, 0, sizeof(page.name))) { clearStoredConfig(); return; }
+    for (const auto &entry : page.buttons) {
+      if (entry.keyCount > kConfigKeyCount || !memchr(entry.comboLabel, 0, sizeof(entry.comboLabel))) {
+        clearStoredConfig();
+        return;
+      }
+    }
   }
-  // Read before sanitizing the legacy block: the checksum binds both blocks.
   if (interactionConfig != nullptr &&
       interactionConfig->magic == 0x31584B47 && interactionConfig->version == 1 &&
       interactionConfig->payloadSize == sizeof(InteractionConfig) - 16 && interactionConfig->language <= 1) {
-    const uint32_t extendedChecksum = fnv1a32(reinterpret_cast<const uint8_t *>(&storedConfig), sizeof(storedConfig)) ^
+    const uint32_t extendedChecksum = fnv1a32(reinterpret_cast<const uint8_t *>(storedConfig), baseSize) ^
         fnv1a32(reinterpret_cast<const uint8_t *>(interactionConfig) + 12, sizeof(InteractionConfig) - 12);
     interactionConfigValid = extendedChecksum == interactionConfig->checksum;
     for (uint8_t i = 0; i < 18 && interactionConfigValid; ++i) {
       const StoredHoldAction &action = interactionConfig->actions[i];
-      const StoredButtonConfig &tap = storedConfig.pages[i / 6].buttons[i % 6];
+      const StoredButtonConfig &tap = storedConfig->pages[i / 6].buttons[i % 6];
       if (action.mode > 2 || action.keyCount > 8 ||
           (action.mode == 2 && (tap.keyCount != 0 || (tap.consumerUsage != 0xE9 && tap.consumerUsage != 0xEA)))) interactionConfigValid = false;
     }
   }
-  for (uint8_t page = 0; page < kConfigPageCount; ++page) {
-    storedConfig.pages[page].name[kConfigPageNameBytes - 1] = '\0';
-    for (uint8_t button = 0; button < kConfigButtonCount; ++button) {
-      StoredButtonConfig &entry = storedConfig.pages[page].buttons[button];
-      entry.comboLabel[kConfigComboLabelBytes - 1] = '\0';
-      if (entry.keyCount > kConfigKeyCount) entry.keyCount = kConfigKeyCount;
-      if (entry.iconId > 32) entry.iconId = button;
-    }
-  }
+  if (!interactionConfigValid) interactionConfig = nullptr;
   storedConfigValid = true;
   Serial.println("touch config loaded");
 }
@@ -334,7 +345,14 @@ static void loadDeviceSettings() {
   settingsPrefs.begin("gk", false);
   backlightLevel = constrain(settingsPrefs.getUChar("bright", 8), 1, kBacklightLevels);
   autoOffIndex = constrain(settingsPrefs.getUChar("autoff", kDefaultAutoOffIndex), 0, 6);
-  buttonTheme = constrain(settingsPrefs.getUChar("theme", 0), 0, 2);
+  buttonTheme = constrain(settingsPrefs.getUChar("theme", 0), 0, 3);
+  // An upload carries a fresh theme token. Local changes win on subsequent boots.
+  if (interactionConfigValid && (storedConfig->reserved >> 24) == 0x54 &&
+      settingsPrefs.getUInt("themeToken",0) != storedConfig->reserved) {
+    buttonTheme = storedConfig->reserved & 3;
+    settingsPrefs.putUChar("theme", buttonTheme);
+    settingsPrefs.putUInt("themeToken", storedConfig->reserved);
+  }
   screenRotated180 = settingsPrefs.getBool("rot180", false);
   settingsPrefs.end();
 }
@@ -360,11 +378,15 @@ static uint32_t autoOffMs() {
 }
 
 static const char *configuredPageName(uint8_t page) {
-  if (storedConfigValid && page < kConfigPageCount && storedConfig.pages[page].name[0] != '\0') {
-    return storedConfig.pages[page].name;
+  if (storedConfigValid && page < kConfigPageCount && storedConfig->pages[page].name[0] != '\0') {
+    return storedConfig->pages[page].name;
   }
   static const char *defaults[3] = {"1 페이지", "2 페이지", "3 페이지"};
   return defaults[page < 3 ? page : 0];
+}
+
+static bool isObdButton(uint8_t page, uint8_t button) {
+  return page == 2 && button == 4;
 }
 
 static bool isSettingsButton(uint8_t page, uint8_t button) {
@@ -372,25 +394,28 @@ static bool isSettingsButton(uint8_t page, uint8_t button) {
 }
 
 static const char *configuredComboLabel(uint8_t page, uint8_t button) {
+  if (isObdButton(page,button)) return "OBD";
   if (isSettingsButton(page, button)) {
-    if (storedConfigValid && storedConfig.pages[2].buttons[5].comboLabel[0] != '\0') {
-      return storedConfig.pages[2].buttons[5].comboLabel;
+    if (storedConfigValid && storedConfig->pages[2].buttons[5].comboLabel[0] != '\0') {
+      return storedConfig->pages[2].buttons[5].comboLabel;
     }
     return uiText("설정", "Settings");
   }
   if (storedConfigValid && page < kConfigPageCount && button < kConfigButtonCount) {
-    const char *label = storedConfig.pages[page].buttons[button].comboLabel;
+    const char *label = storedConfig->pages[page].buttons[button].comboLabel;
     if (label[0] != '\0') return label;
   }
   return uiText("미설정", "Not assigned");
 }
 
 static uint8_t configuredIconId(uint8_t page, uint8_t button) {
+  if (isObdButton(page,button)) return 28;
   if (isSettingsButton(page, button)) {
     return 26;
   }
   if (storedConfigValid && page < kConfigPageCount && button < kConfigButtonCount) {
-    return storedConfig.pages[page].buttons[button].iconId;
+    const uint8_t icon = storedConfig->pages[page].buttons[button].iconId;
+    return icon <= 32 ? icon : button;
   }
   return button < 6 ? button : 0;
 }
@@ -413,29 +438,43 @@ struct ButtonThemePalette {
   uint16_t shadow;
 };
 
-static const ButtonThemePalette kButtonThemes[3] = {
+static const ButtonThemePalette kButtonThemes[4] = {
     {
-      rgb565(7, 11, 18), rgb565(27, 37, 50), rgb565(32, 51, 74), rgb565(71, 85, 105),
-      rgb565(56, 189, 248), rgb565(56, 189, 248), rgb565(17, 64, 70), rgb565(21, 29, 41),
-      rgb565(7, 89, 183), rgb565(22, 135, 255), rgb565(26, 36, 49), rgb565(52, 65, 84),
-      rgb565(247, 250, 252), rgb565(95, 107, 124), rgb565(1, 3, 6)
+      rgb565(7, 19, 34), rgb565(22, 46, 71), rgb565(22, 84, 137),
+      rgb565(70, 113, 151), rgb565(101, 212, 255), rgb565(101, 212, 255),
+      rgb565(22, 84, 137), rgb565(7, 19, 34), rgb565(16, 112, 188),
+      rgb565(101, 212, 255), rgb565(16, 35, 56), rgb565(70, 113, 151),
+      rgb565(245, 251, 255), rgb565(198, 219, 238), rgb565(7, 19, 34),
     },
     {
-      rgb565(247, 250, 252), rgb565(255, 255, 255), rgb565(232, 242, 255), rgb565(183, 200, 216),
-      rgb565(40, 121, 208), rgb565(37, 99, 235), rgb565(219, 234, 254), rgb565(216, 228, 238),
-      rgb565(37, 99, 235), rgb565(96, 165, 250), rgb565(248, 251, 253), rgb565(183, 200, 216),
-      rgb565(23, 35, 56), rgb565(113, 128, 150), rgb565(148, 163, 184)
+      rgb565(216, 227, 238), rgb565(255, 255, 255), rgb565(180, 217, 255),
+      rgb565(128, 156, 184), rgb565(6, 79, 164), rgb565(6, 79, 164),
+      rgb565(180, 217, 255), rgb565(216, 227, 238), rgb565(8, 77, 152),
+      rgb565(6, 79, 164), rgb565(243, 248, 253), rgb565(128, 156, 184),
+      rgb565(11, 27, 48), rgb565(40, 63, 90), rgb565(216, 227, 238),
     },
     {
-      rgb565(9, 10, 19), rgb565(33, 29, 54), rgb565(48, 38, 80), rgb565(74, 69, 101),
-      rgb565(192, 132, 252), rgb565(103, 232, 249), rgb565(48, 38, 80), rgb565(13, 13, 25),
-      rgb565(109, 40, 217), rgb565(192, 132, 252), rgb565(23, 20, 38), rgb565(65, 58, 91),
-      rgb565(245, 243, 255), rgb565(129, 123, 155), rgb565(2, 1, 8)
+      rgb565(16, 14, 27), rgb565(41, 35, 62), rgb565(84, 61, 130),
+      rgb565(104, 92, 134), rgb565(212, 186, 255), rgb565(212, 186, 255),
+      rgb565(84, 61, 130), rgb565(16, 14, 27), rgb565(105, 64, 188),
+      rgb565(212, 186, 255), rgb565(33, 28, 51), rgb565(104, 92, 134),
+      rgb565(251, 248, 255), rgb565(222, 211, 250), rgb565(16, 14, 27),
+    },
+    {
+      rgb565(11, 14, 18), rgb565(36, 42, 49), rgb565(255, 189, 82),
+      rgb565(73, 83, 96), rgb565(255, 189, 82), rgb565(255, 189, 82),
+      rgb565(255, 189, 82), rgb565(11, 14, 18), rgb565(255, 189, 82),
+      rgb565(255, 189, 82), rgb565(23, 28, 34), rgb565(73, 83, 96),
+      rgb565(250, 251, 255), rgb565(199, 205, 213), rgb565(11, 14, 18),
     }
-  };
+};
 
 static uint8_t activeThemeIndex() {
-  return buttonTheme < 3 ? buttonTheme : 0;
+  return buttonTheme < 4 ? buttonTheme : 0;
+}
+
+static uint16_t selectedInk() {
+  return activeThemeIndex()==3 ? rgb565(21,23,25) : rgb565(255,255,255);
 }
 
 static uint16_t pageBg(uint8_t page) {
@@ -529,20 +568,21 @@ static void selectLabelFont(uint8_t size) {
 }
 
 static void releaseHid() {
+  if (!hidActive) return;
   Keyboard.releaseAll();
   ConsumerControl.release();
   hidActive = false;
 }
 
 static void sendConfiguredMacro(uint8_t page, uint8_t button, bool secondary = false) {
-  if (isSettingsButton(page, button)) return;
+  if (isSettingsButton(page, button) || isObdButton(page,button)) return;
   releaseHid();
   if (secondary && interactionConfigValid) {
     const StoredHoldAction &entry = interactionConfig->actions[page * 6 + button];
     if (entry.consumerUsage) ConsumerControl.press(entry.consumerUsage);
     for (uint8_t i = 0; i < entry.keyCount; ++i) if (entry.keys[i]) Keyboard.press(entry.keys[i]);
   } else if (storedConfigValid) {
-    const StoredButtonConfig &entry = storedConfig.pages[page].buttons[button];
+    const StoredButtonConfig &entry = storedConfig->pages[page].buttons[button];
     if (entry.consumerUsage) ConsumerControl.press(entry.consumerUsage);
     for (uint8_t i = 0; i < entry.keyCount; ++i) if (entry.keys[i]) Keyboard.press(entry.keys[i]);
   } else {
@@ -584,12 +624,12 @@ static bool readTouchPoint(int16_t &x, int16_t &y) {
 }
 
 static int8_t hitTestNavigation(int16_t x, int16_t y) {
-  if (y < 220 || y >= 268) {
+  if (y < 217 || y >= 263) {
     return -1;
   }
-  if (x >= 12 && x < 156) return 7;
-  if (x >= 168 && x < 312) return 8;
-  if (x >= 324 && x < 468) return 9;
+  if (x >= 10 && x < 158) return 7;
+  if (x >= 166 && x < 314) return 8;
+  if (x >= 322 && x < 470) return 9;
   return -1;
 }
 
@@ -746,10 +786,18 @@ static void drawBitmapIcon(const uint16_t *pixels, int16_t x, int16_t y, uint8_t
 }
 
 static void drawButtonIcon(uint8_t page, uint8_t index, int16_t cx, int16_t cy, uint16_t accent, uint16_t fill) {
-  (void)page;
+  if (isObdButton(page,index)) {
+    gfx->drawCircle(cx,cy,15,accent);
+    gfx->drawCircle(cx,cy,16,accent);
+    gfx->fillRect(cx-17,cy+10,35,8,fill);
+    drawThickLine(cx-12,cy+10,cx+12,cy+10,2,accent);
+    drawThickLine(cx,cy+3,cx+8,cy-7,3,fill==pageAccent(page)?accent:pageAccent(page));
+    gfx->fillCircle(cx,cy+3,3,accent);
+    return;
+  }
   const uint8_t icon = configuredIconId(page, index);
   if (interactionConfigValid && icon != 8 && icon != 9 && icon != 10) {
-    drawSmoothIcon(page * 6 + index, cx - 16, cy - 16, accent, fill);
+    drawSmoothIcon(page * 6 + index, cx - 20, cy - 20, accent, fill);
     return;
   }
   const uint16_t white = rgb565(232, 241, 251);
@@ -917,12 +965,29 @@ static void drawLabelMask(uint8_t label, int16_t x, int16_t y, uint16_t color, u
 
 static void drawSoftCard(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t fill, uint16_t bg) {
   const int16_t radius = 14;
-  gfx->fillRoundRect(x, y, w, h, radius, fill);
+  // Fixed 14px corner coverage, rounded to the same 4-bit alpha as the masks.
+  static const uint8_t coverage[radius][radius] = {
+    {0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 8, 12, 14, 15},
+    {0, 0, 0, 0, 0, 0, 0, 6, 13, 15, 15, 15, 15, 15},
+    {0, 0, 0, 0, 0, 3, 12, 15, 15, 15, 15, 15, 15, 15},
+    {0, 0, 0, 0, 5, 15, 15, 15, 15, 15, 15, 15, 15, 15},
+    {0, 0, 0, 5, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15},
+    {0, 0, 3, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15},
+    {0, 0, 12, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15},
+    {0, 6, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15},
+    {0, 13, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15},
+    {4, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15},
+    {8, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15},
+    {12, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15},
+    {14, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15},
+    {15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15},
+  };
+  gfx->fillRect(x, y, w, h, fill);
   for (int16_t cy = 0; cy < radius; ++cy) {
     for (int16_t cx = 0; cx < radius; ++cx) {
-      const float dx = radius - cx - 0.5f, dy = radius - cy - 0.5f;
-      const float coverage = constrain(radius + 0.5f - sqrtf(dx * dx + dy * dy), 0.0f, 1.0f);
-      const uint16_t color = blend565(fill, bg, (uint8_t)(coverage * 15 + 0.5f));
+      const uint8_t alpha = coverage[cy][cx];
+      if (alpha == 15) break;
+      const uint16_t color = alpha ? blend565(fill, bg, alpha) : bg;
       gfx->drawPixel(x + cx, y + cy, color);
       gfx->drawPixel(x + w - 1 - cx, y + cy, color);
       gfx->drawPixel(x + cx, y + h - 1 - cy, color);
@@ -932,35 +997,39 @@ static void drawSoftCard(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t fi
 }
 
 static void drawSmoothIcon(uint8_t icon, int16_t x, int16_t y, uint16_t color, uint16_t background) {
-  uint16_t palette[16], line[32];
-  for (uint8_t i = 0; i < 16; ++i) palette[i] = blend565(color, background, i);
-  for (uint8_t row = 0; row < 32; ++row) {
-    for (uint8_t col = 0; col < 16; ++col) {
-      const uint8_t pixel = interactionConfig->icons[icon][row * 16 + col];
-      line[col * 2] = palette[pixel >> 4];
-      line[col * 2 + 1] = palette[pixel & 15];
+  // Scale the existing 4-bit mask to 40px, using a single scanline.
+  uint16_t palette[16], line[40];
+  for (uint8_t i=0; i<16; ++i) palette[i]=blend565(color,background,i);
+  auto alpha = [icon](int u,int v) {
+    uint8_t pair=interactionConfig->icons[icon][v*16+u/2];
+    return (u&1) ? pair&15 : pair>>4;
+  };
+  for (int row=0; row<40; ++row) {
+    int v=row*31/39, dv=row*31%39, v1=v<31?v+1:v;
+    for (int col=0; col<40; ++col) {
+      int u=col*31/39, du=col*31%39, u1=u<31?u+1:u;
+      int top=alpha(u,v)*(39-du)+alpha(u1,v)*du;
+      int bottom=alpha(u,v1)*(39-du)+alpha(u1,v1)*du;
+      line[col]=palette[(top*(39-dv)+bottom*dv+760)/1521];
     }
-    gfx->draw16bitRGBBitmap(x, y + row, line, 32, 1);
+    gfx->draw16bitRGBBitmap(x,y+row,line,40,1);
   }
 }
 
 static void drawNavigationBox(int8_t control, int16_t x, int16_t width, const char *label, bool active, bool disabled) {
-  const bool pressed = pressedButton == control;
-  const ButtonThemePalette &theme = kButtonThemes[activeThemeIndex()];
-  const uint16_t fill = active ? theme.pressed : theme.background;
-  const uint16_t border = active ? theme.navActiveBorder : disabled ? theme.border : theme.navIdleBorder;
-  const uint16_t color = active ? textColor() : theme.muted;
-  gfx->fillRoundRect(x, 224, width, 38, 10, fill);
-  if (interactionConfigValid) drawLabelMask(18 + control - 7, x + (width - 128) / 2, 231, color, fill);
-  else drawCenteredText(x + 4, 225, width - 8, 36, label, 1, color, fill);
-  if (active) gfx->fillRect(x + width / 2 - 12, 264, 24, 2, theme.accent);
+  const auto &theme = kButtonThemes[activeThemeIndex()];
+  const uint16_t fill = active ? theme.navActive : theme.navIdle;
+  const uint16_t color = active ? selectedInk() : theme.muted;
+  gfx->fillRoundRect(x, 217, width, 46, 10, fill);
+  if (interactionConfigValid) drawLabelMask(18 + control - 7, x + (width - 128) / 2, 228, color, fill);
+  else drawCenteredText(x, 217, width, 46, label, 1, color, fill);
 }
 
 static void drawBottomNavigation() {
   gfx->fillRect(0, 212, screenWidth, 60, pageBg(currentPage));
-  drawNavigationBox(7, 12, 144, configuredPageName(0), currentPage == 0, false);
-  drawNavigationBox(8, 168, 144, configuredPageName(1), currentPage == 1, false);
-  drawNavigationBox(9, 324, 144, configuredPageName(2), currentPage == 2, false);
+  drawNavigationBox(7, 10, 148, configuredPageName(0), currentPage == 0, false);
+  drawNavigationBox(8, 166, 148, configuredPageName(1), currentPage == 1, false);
+  drawNavigationBox(9, 322, 148, configuredPageName(2), currentPage == 2, false);
 }
 
 static void drawButton(uint8_t page, uint8_t index, bool pressed, int16_t offset = 0) {
@@ -974,22 +1043,22 @@ static void drawButton(uint8_t page, uint8_t index, bool pressed, int16_t offset
   const int16_t x = buttonX(button.column) + offset;
   if (x + w <= 0 || x >= screenWidth) return;
   const int16_t y = buttonY(button.row);
-  const bool held = page == currentPage && pressedButton == (int8_t)index;
-  const int32_t remaining = (int32_t)(feedbackUntilMs - millis());
-  const uint8_t alpha = held ? 15 : pressed && remaining > 0 ? min((int32_t)15, remaining * 15 / 120) : 0;
-  const uint16_t fill = blend565(buttonFill(true, page), buttonFill(false, page), alpha);
-  const uint16_t accent = pageAccent(page);
+  const uint16_t fill = buttonFill(pressed, page);
+  const bool amber = activeThemeIndex()==3;
+  const uint16_t ink = amber && pressed ? selectedInk() : textColor();
+  const uint16_t accent = amber ? ink : pageAccent(page);
   const int16_t bx = x;
   const int16_t by = y;
   const int16_t iconCx = bx + (w / 2);
-  const int16_t iconCy = by + 30;
+  const int16_t iconCy = by + 29;
 
   drawSoftCard(bx, by, w, h, fill, pageBg(page));
 
+  gfx->drawRoundRect(bx, by, w, h, 14, buttonBorder(pressed,page));
   drawButtonIcon(page, index, iconCx, iconCy, accent, fill);
-  if (interactionConfigValid) drawLabelMask(page * 6 + index, bx + (w - 128) / 2, by + 55, textColor(), fill);
-  else drawCenteredText(bx + 8, by + 55, w - 16, 24, configuredComboLabel(page, index), 1, textColor(), fill);
-  if (interactionConfigValid && !isSettingsButton(page, index) && interactionConfig->actions[page * 6 + index].mode) {
+  if (interactionConfigValid && (!isObdButton(page,index) || storedConfig->reserved >> 24 == 0x54)) drawLabelMask(page * 6 + index, bx + (w - 128) / 2, by + 54, ink, fill);
+  else drawCenteredText(bx + 8, by + 54, w - 16, 24, configuredComboLabel(page, index), 1, ink, fill);
+  if (interactionConfigValid && !isSettingsButton(page, index) && !isObdButton(page,index) && interactionConfig->actions[page * 6 + index].mode) {
     const int16_t progress = pressed && page == currentPage ? max((int16_t)18, (int16_t)((w - 24) * holdProgress / 100)) : 18;
     gfx->fillRoundRect(bx + (w - progress) / 2, by + 84, progress, 2, 1, accent);
   }
@@ -1006,7 +1075,7 @@ static uint16_t settingsPanel() {
 }
 
 static uint16_t settingsPanelPressed() {
-  return kButtonThemes[activeThemeIndex()].pressed;
+  return activeThemeIndex()==3 ? rgb565(71,77,84) : kButtonThemes[activeThemeIndex()].pressed;
 }
 
 static uint16_t settingsAccent() {
@@ -1079,7 +1148,7 @@ static void drawSettingsHeader(const char *title) {
 static void drawSettingsRow(int16_t y, const char *label, bool highlighted, bool pressed) {
   const uint16_t fill = highlighted ? settingsAccentFill() : pressed ? settingsPanelPressed() : settingsPanel();
   const uint16_t border = highlighted ? settingsAccent() : settingsLine();
-  const uint16_t color = highlighted ? rgb565(248, 250, 252) : textColor();
+  const uint16_t color = highlighted ? selectedInk() : textColor();
   gfx->fillRoundRect(24, y, screenWidth - 48, 40, 9, fill);
   gfx->drawRoundRect(24, y, screenWidth - 48, 40, 9, border);
   drawCenteredText(24, y, screenWidth - 48, 40, label, 1, color, fill);
@@ -1094,10 +1163,10 @@ static void renderSettingsMenu() {
 }
 
 static void renderSettingsTheme() {
-  const char *items[3] = {uiText("테마 1  클래식 네이비", "1  Classic Navy"), uiText("테마 2  소프트 라이트", "2  Soft Light"), uiText("테마 3  옵시디언 글로우", "3  Obsidian Glow")};
+  const char *items[4] = {uiText("테마 1  클래식 네이비", "1  Classic Navy"), uiText("테마 2  소프트 라이트", "2  Soft Light"), uiText("테마 3  옵시디언 글로우", "3  Obsidian Glow"), uiText("테마 4  그래파이트 앰버", "4  Graphite Amber")};
   drawSettingsHeader(uiText("버튼 테마", "Button theme"));
-  for (uint8_t i = 0; i < 3; ++i) {
-    drawSettingsRow(62 + i * 52, items[i], buttonTheme == i, settingsPressedZone == (int16_t)(600 + i));
+  for (uint8_t i = 0; i < 4; ++i) {
+    drawSettingsRow(54 + i * 52, items[i], buttonTheme == i, settingsPressedZone == (int16_t)(600 + i));
   }
 }
 
@@ -1133,7 +1202,7 @@ static void renderSettingsAutoOff() {
     const int16_t y = 52 + i * 26;
     const uint16_t fill = selected ? settingsAccentFill() : settingsPressedZone == (int16_t)(300 + i) ? settingsPanelPressed() : settingsPanel();
     const uint16_t border = selected ? settingsAccent() : settingsLine();
-    const uint16_t color = selected ? rgb565(248, 250, 252) : textColor();
+    const uint16_t color = selected ? selectedInk() : textColor();
     gfx->fillRoundRect(24, y, screenWidth - 48, 24, 6, fill);
     gfx->drawRoundRect(24, y, screenWidth - 48, 24, 6, border);
     drawCenteredText(24, y, screenWidth - 48, 24, uiText(kAutoOffLabels[i], kAutoOffLabelsEn[i]), 1, color, fill);
@@ -1160,8 +1229,13 @@ static void renderSettingsReboot() {
   drawCenteredText(260, buttonY, 160, buttonH, uiText("취소", "Cancel"), 1, textColor(), settingsPanel());
 }
 
+#include "ObdScreen.h"
+
 static void renderSettingsScreen() {
   switch (settingsScreen) {
+    case SettingsScreen::Obd:
+      drawObd();
+      break;
     case SettingsScreen::Menu:
       renderSettingsMenu();
       break;
@@ -1193,6 +1267,7 @@ static int16_t settingsZoneAt(int16_t x, int16_t y) {
     if (x >= screenWidth - 64) return 1;
     return -1;
   }
+  if (settingsScreen==SettingsScreen::Obd) return obdZone(x,y);
   switch (settingsScreen) {
     case SettingsScreen::Menu: {
       if (y >= 48 && y < 238) {
@@ -1208,9 +1283,9 @@ static int16_t settingsZoneAt(int16_t x, int16_t y) {
       break;
     }
     case SettingsScreen::Theme: {
-      if (y >= 62 && y < 218) {
-        const int16_t row = (y - 62) / 52;
-        if (row < 3 && (y - 62) % 52 < 40) return 600 + row;
+      if (y >= 54 && y < 250) {
+        const int16_t row = (y - 54) / 52;
+        if (row < 4 && (y - 54) % 52 < 40) return 600 + row;
       }
       break;
     }
@@ -1239,6 +1314,7 @@ static int16_t settingsZoneAt(int16_t x, int16_t y) {
 }
 
 static void settingsTap(int16_t zone) {
+  if (settingsScreen==SettingsScreen::Obd) { obdTap(zone); return; }
   if (zone == 0) {
     if (settingsScreen == SettingsScreen::Menu) {
       leaveSettings();
@@ -1281,7 +1357,7 @@ static void settingsTap(int16_t zone) {
       }
       break;
     case SettingsScreen::Theme:
-      if (zone >= 600 && zone < 603) {
+      if (zone >= 600 && zone < 604) {
         buttonTheme = static_cast<uint8_t>(zone - 600);
         saveDeviceSettings();
       }
@@ -1344,30 +1420,74 @@ static void handleSettingsTouchFrame(bool pressed, int16_t x, int16_t y) {
   settingsTap(zone);
 }
 
+// Stream rows directly out of the existing RGB565 canvas. Both panel
+// orientations use the same physical address window, with no staging image.
+static void flushCardRegion(int16_t x, int16_t y, int16_t w, int16_t h) {
+  if (x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > screenWidth || y + h > screenHeight) return;
+  if (screenRotated180) {
+    x = screenWidth - x - w;
+    y = screenHeight - y - h;
+  }
+  // Include adjacent background pixels to keep row transfers 32-bit aligned.
+  w += x & 1;
+  x &= ~1;
+  w += w & 1;
+  uint16_t *pixels = static_cast<Arduino_Canvas *>(gfx)->getFramebuffer();
+  panel->startWrite();
+  panel->writeAddrWindow(x, y, w, h);
+  for (int16_t row = 0; row < h; ++row) {
+    panel->writePixels(pixels + (y + row) * screenWidth + x, w);
+  }
+  panel->endWrite();
+}
+
 static void renderScreen() {
+  static int16_t renderedOffset = 0;
+  static int8_t renderedButton = -1;
+  static uint8_t renderedProgress = 0;
+  lastUiFrameMs = millis(); // Frame budget includes drawing and synchronous QSPI writes.
   if (settingsScreen != SettingsScreen::Off) {
     renderSettingsScreen();
     navigationDirty = true;
     return;
   }
-  gfx->fillRect(0, 0, screenWidth, 212, pageBg(currentPage));
-  for (uint8_t i = 0; i < 6; ++i) {
-    drawButton(currentPage, i, pressedButton == (int8_t)i || feedbackButton == (int8_t)i, slideOffset);
+  const int8_t active = pressedButton >= 0 && pressedButton < 6 ? pressedButton : feedbackButton;
+  const bool full = navigationDirty || slideOffset || renderedOffset;
+  if (full) {
+    gfx->fillRect(0, 0, screenWidth, 212, pageBg(currentPage));
+    for (uint8_t i = 0; i < 6; ++i) drawButton(currentPage, i, active == i, slideOffset);
+    if (slideOffset < 0 && currentPage < 2) {
+      for (uint8_t i = 0; i < 6; ++i) drawButton(currentPage + 1, i, false, slideOffset + screenWidth);
+    } else if (slideOffset > 0 && currentPage > 0) {
+      for (uint8_t i = 0; i < 6; ++i) drawButton(currentPage - 1, i, false, slideOffset - screenWidth);
+    }
+    if (navigationDirty) {
+      drawBottomNavigation();
+      gfx->flush();
+      navigationDirty = false;
+    } else {
+      static_cast<Arduino_Canvas *>(gfx)->flushRows(0, 212);
+    }
+  } else if (active != renderedButton) {
+    for (int8_t i = 0; i < 6; ++i) {
+      if (i != active && i != renderedButton) continue;
+      const MacroButton &b = kPageButtons[currentPage][i];
+      drawButton(currentPage, i, i == active);
+      flushCardRegion(buttonX(b.column), buttonY(b.row), buttonSpanWidth(b), buttonSpanHeight(b));
+    }
+  } else if (active >= 0 && holdProgress != renderedProgress && interactionConfigValid &&
+             interactionConfig->actions[currentPage * 6 + active].mode) {
+    const MacroButton &b = kPageButtons[currentPage][active];
+    const int16_t x = buttonX(b.column), y = buttonY(b.row) + 84, w = buttonSpanWidth(b);
+    const int16_t progress = max((int16_t)18, (int16_t)((w - 24) * holdProgress / 100));
+    gfx->fillRect(x + 12, y, w - 24, 2, buttonFill(true, currentPage));
+    gfx->fillRoundRect(x + (w - progress) / 2, y, progress, 2, 1, activeThemeIndex()==3 ? selectedInk() : pageAccent(currentPage));
+    flushCardRegion(x + 12, y, w - 24, 2);
   }
-  if (slideOffset < 0 && currentPage < 2) {
-    for (uint8_t i = 0; i < 6; ++i) drawButton(currentPage + 1, i, false, slideOffset + screenWidth);
-  } else if (slideOffset > 0 && currentPage > 0) {
-    for (uint8_t i = 0; i < 6; ++i) drawButton(currentPage - 1, i, false, slideOffset - screenWidth);
-  }
-  if (navigationDirty) {
-    drawBottomNavigation();
-    gfx->flush();
-    navigationDirty = false;
-  } else {
-    static_cast<Arduino_Canvas *>(gfx)->flushRows(0, 212);
-  }
+  renderedOffset = slideOffset;
+  renderedButton = active;
+  renderedProgress = holdProgress;
   uiDirty = false;
-  lastUiFrameMs = millis();
 }
 
 static void wakeDisplay() {
@@ -1375,6 +1495,7 @@ static void wakeDisplay() {
     setBacklight(true);
   }
   noteActivity();
+  navigationDirty = true;
   uiDirty = true;
   renderScreen();
 }
@@ -1409,7 +1530,9 @@ static void advanceAnimations() {
   } else {
     const float t = elapsed / 180.0f;
     const float eased = 1 - (1 - t) * (1 - t) * (1 - t);
-    slideOffset = slideFrom + (int16_t)((slideTarget - slideFrom) * eased);
+    const int16_t next = slideFrom + (int16_t)((slideTarget - slideFrom) * eased);
+    if (next == slideOffset) return;
+    slideOffset = next;
   }
   uiDirty = true;
 }
@@ -1417,7 +1540,12 @@ static void advanceAnimations() {
 static void handleSleepTimeout() {
   const uint32_t timeoutMs = autoOffMs();
   if (backlightOn && timeoutMs != 0 && (millis() - lastActivityMs >= timeoutMs)) {
-    Keyboard.releaseAll();
+    if (settingsScreen==SettingsScreen::Obd) {
+      obd::stop();
+      settingsScreen=SettingsScreen::Off;
+      settingsPressActive=false;
+      navigationDirty=true;
+    }
     setBacklight(false);
     touchHeld = false;
     suppressUntilRelease = false;
@@ -1435,25 +1563,27 @@ static void handleTouchFrame() {
   int16_t x = 0, y = 0;
   const uint32_t now = millis();
   const bool sample = readTouchPoint(x, y);
-  bool pressed = sample;
-  if (touch.freshData && (touch.touches > 1 || touch.isLargeDetect)) {
+  const bool pressed = sample;
+  // A lost report is not a tap. Require a real all-up report after cancellation.
+  const bool lostContact = !touch.freshData && (touchHeld || settingsPressActive) &&
+                           now - lastTouchSampleMs > kTouchReleaseGraceMs;
+  if (lostContact || (touch.freshData && (touch.touches > 1 || touch.isLargeDetect))) {
+    if (suppressUntilRelease && !touchHeld && !settingsPressActive) return;
     releaseHid();
     touchStartButton = pressedButton = -1;
     suppressUntilRelease = true;
     touchHeld = false;
     settingsPressActive = false;
     settingsPressedZone = -1;
-    slideOffset = 0;
+    holdProgress = 0;
+    feedbackButton = -1;
+    if (!slideAnimating) slideOffset = 0;
     uiDirty = true;
     return;
   }
-  if (sample) {
-    lastTouchSampleMs = now;
-  } else if (!touch.freshData && (touchHeld || settingsPressActive) && now - lastTouchSampleMs <= kTouchReleaseGraceMs) {
-    pressed = true;
-    x = lastTouchX;
-    y = lastTouchY;
-  }
+  // Preserve the gesture during the grace period, but never fire a hold on stale coordinates.
+  if (!touch.freshData) return;
+  if (sample) lastTouchSampleMs = now;
 
   if (!backlightOn) {
     if (sample) {
@@ -1529,17 +1659,19 @@ static void handleTouchFrame() {
     }
     if (swipeDetected) {
       const bool boundary = (currentPage == 0 && dx > 0) || (currentPage == 2 && dx < 0);
-      slideOffset = constrain(boundary ? dx / 5 : dx, -(int16_t)screenWidth, (int16_t)screenWidth);
+      const int16_t next = constrain(boundary ? dx / 5 : dx, -(int16_t)screenWidth, (int16_t)screenWidth);
+      if (next == slideOffset) return;
+      slideOffset = next;
       uiDirty = true;
       return;
     }
-    if (max(absX, absY) > kTapMoveTolerance || hitTestButton(currentPage, x, y) != touchStartButton) {
+    if (!touchMovedTooFar && (max(absX, absY) > kTapMoveTolerance || hitTestButton(currentPage, x, y) != touchStartButton)) {
       touchMovedTooFar = true;
       pressedButton = -1;
       uiDirty = true;
     }
     if (!touchMovedTooFar && interactionConfigValid && touchStartButton >= 0 && touchStartButton < 6 &&
-        !isSettingsButton(currentPage, touchStartButton)) {
+        !isSettingsButton(currentPage, touchStartButton) && !isObdButton(currentPage,touchStartButton)) {
       const StoredHoldAction &action = interactionConfig->actions[currentPage * 6 + touchStartButton];
       if (action.mode) {
         const uint8_t progress = min((uint32_t)100, (now - touchStartedMs) * 100 / kLongPressMs);
@@ -1575,6 +1707,8 @@ static void handleTouchFrame() {
         currentPage = target;
         navigationDirty = true;
       }
+    } else if (isObdButton(currentPage,touchStartButton)) {
+      enterObd();
     } else if (isSettingsButton(currentPage, touchStartButton)) {
       enterSettings();
     } else {
@@ -1584,10 +1718,11 @@ static void handleTouchFrame() {
   touchStartButton = -1;
 }
 
-static void initDisplay() {
+static bool initDisplay() {
   Serial.println("init display");
   if (!gfx->begin()) {
     Serial.println("gfx->begin() failed");
+    return false;
   }
 
   gfx->setRotation(screenRotated180 ? 2 : 0);
@@ -1599,6 +1734,7 @@ static void initDisplay() {
   screenHeight = gfx->height();
   Serial.printf("display size: %u x %u\r\n", screenWidth, screenHeight);
   selectBuiltInFont(1);
+  return true;
 }
 
 static constexpr uint16_t kAnimationCommandMask = 0xC000;
@@ -1687,7 +1823,6 @@ static void initTouch() {
   touch.begin(GT911_ADDR1);
   Wire.setClock(400000);
   touch.setRotation(screenRotated180 ? ROTATION_NORMAL : TOUCH_ROTATION);
-  touch.setResolution(screenWidth, screenHeight);
 }
 
 static bool i2cAddressResponds(uint8_t address) {
@@ -1767,7 +1902,11 @@ void setup() {
   ConsumerControl.begin();
   USB.begin();
 
-  initDisplay();
+  if (!initDisplay()) {
+    // Never use an unallocated canvas or send blind input on a failed display.
+    bootGifGuard.state = kBootGifGuardIdle;
+    for (;;) delay(1000);
+  }
   initTouch();
 
   setBacklight(true);
@@ -1814,10 +1953,12 @@ void loop() {
   advanceAnimations();
   handleTouchFrame();
   handleSleepTimeout();
+  if (settingsScreen==SettingsScreen::Obd && (obdDrawn!=obd::state.load() ||
+      (obdDrawn==obd::Live && !obdEditing && millis()-obdFrame>=400))) uiDirty=true;
 
   if (uiDirty && backlightOn && millis() - lastUiFrameMs >= 16) {
     renderScreen();
   }
 
-  delay(5);
+  delay(backlightOn ? 5 : 20);
 }

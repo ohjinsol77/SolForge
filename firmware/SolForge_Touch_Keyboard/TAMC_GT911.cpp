@@ -25,55 +25,30 @@ void TAMC_GT911::reset() {
   delay(50);
   pinMode(pinInt, INPUT);
   delay(50);
-  readBlockData(configBuf, GT911_CONFIG_START, GT911_CONFIG_SIZE);
-  setResolution(width, height);
-}
-
-void TAMC_GT911::calculateChecksum() {
-  uint8_t checksum = 0;
-  for (uint8_t i = 0; i < GT911_CONFIG_SIZE; i++) {
-    checksum += configBuf[i];
-  }
-  checksum = (~checksum) + 1;
-  configBuf[GT911_CONFIG_CHKSUM - GT911_CONFIG_START] = checksum;
-}
-
-void TAMC_GT911::reflashConfig() {
-  calculateChecksum();
-  writeByteData(GT911_CONFIG_CHKSUM, configBuf[GT911_CONFIG_CHKSUM - GT911_CONFIG_START]);
-  writeByteData(GT911_CONFIG_FRESH, 1);
+  // The fixed 480x272 board ships calibrated. Do not rewrite the controller
+  // checksum or configuration from an incomplete I2C snapshot.
 }
 
 void TAMC_GT911::setRotation(uint8_t rot) {
   rotation = rot;
 }
 
-void TAMC_GT911::setResolution(uint16_t _width, uint16_t _height) {
-  configBuf[GT911_X_OUTPUT_MAX_LOW - GT911_CONFIG_START] = lowByte(_width);
-  configBuf[GT911_X_OUTPUT_MAX_HIGH - GT911_CONFIG_START] = highByte(_width);
-  configBuf[GT911_Y_OUTPUT_MAX_LOW - GT911_CONFIG_START] = lowByte(_height);
-  configBuf[GT911_Y_OUTPUT_MAX_HIGH - GT911_CONFIG_START] = highByte(_height);
-  reflashConfig();
-}
-
 void TAMC_GT911::read(void) {
-  uint8_t data[7];
-
-  uint8_t pointInfo = readByteData(GT911_POINT_INFO);
-  uint8_t bufferStatus = pointInfo >> 7 & 1;
-  freshData = bufferStatus == 1 && pointInfo != 0xFF;
-  isTouched = false;
-  if (!freshData) return;
-  isLargeDetect = pointInfo >> 6 & 1;
-  touches = pointInfo & 0xF;
-  isTouched = touches > 0 && touches <= 5;
-  if (bufferStatus == 1 && isTouched) {
-    for (uint8_t i = 0; i < touches; i++) {
-      readBlockData(data, GT911_POINT_1 + i * 8, 7);
-      points[i] = readPoint(data);
-    }
+  freshData = isTouched = false;
+  touches = isLargeDetect = 0;
+  uint8_t status;
+  if (!readBlockData(&status, GT911_POINT_INFO, 1) || status == 0xff || !(status & 0x80)) return;
+  isLargeDetect = (status >> 6) & 1;
+  touches = status & 0x0f;
+  // The keyboard cancels multi-touch. Only a single contact needs coordinates.
+  if (touches == 1 && !isLargeDetect) {
+    uint8_t data[7];
+    if (!readBlockData(data, GT911_POINT_1, sizeof(data))) return;
+    points[0] = readPoint(data);
+    if (points[0].x >= width || points[0].y >= height) isLargeDetect = 1;
   }
-  writeByteData(GT911_POINT_INFO, 0);
+  freshData = writeByteData(GT911_POINT_INFO, 0);
+  isTouched = freshData && touches == 1 && !isLargeDetect;
 }
 
 TP_Point TAMC_GT911::readPoint(uint8_t *data) {
@@ -84,8 +59,8 @@ TP_Point TAMC_GT911::readPoint(uint8_t *data) {
   uint16_t size = data[5] + (data[6] << 8);
   switch (rotation) {
     case ROTATION_NORMAL:
-      x = width - x;
-      y = height - y;
+      x = width - 1 - x;
+      y = height - 1 - y;
       break;
     case ROTATION_LEFT:
       temp = x;
@@ -93,8 +68,6 @@ TP_Point TAMC_GT911::readPoint(uint8_t *data) {
       y = temp;
       break;
     case ROTATION_INVERTED:
-      x = x;
-      y = y;
       break;
     case ROTATION_RIGHT:
       temp = x;
@@ -107,44 +80,25 @@ TP_Point TAMC_GT911::readPoint(uint8_t *data) {
   return TP_Point(id, x, y, size);
 }
 
-void TAMC_GT911::writeByteData(uint16_t reg, uint8_t val) {
+bool TAMC_GT911::writeByteData(uint16_t reg, uint8_t val) {
   Wire.beginTransmission(addr);
   Wire.write(highByte(reg));
   Wire.write(lowByte(reg));
   Wire.write(val);
-  Wire.endTransmission();
+  return Wire.endTransmission() == 0;
 }
 
-uint8_t TAMC_GT911::readByteData(uint16_t reg) {
-  uint8_t x;
+bool TAMC_GT911::readBlockData(uint8_t *buf, uint16_t reg, uint8_t size) {
   Wire.beginTransmission(addr);
   Wire.write(highByte(reg));
   Wire.write(lowByte(reg));
-  Wire.endTransmission();
-  Wire.requestFrom(addr, (uint8_t)1);
-  x = Wire.read();
-  return x;
-}
-
-void TAMC_GT911::writeBlockData(uint16_t reg, uint8_t *val, uint8_t size) {
-  Wire.beginTransmission(addr);
-  Wire.write(highByte(reg));
-  Wire.write(lowByte(reg));
-  for (uint8_t i = 0; i < size; i++) {
-    Wire.write(val[i]);
+  if (Wire.endTransmission() != 0 || Wire.requestFrom(addr, size) != size) return false;
+  for (uint8_t i = 0; i < size; ++i) {
+    const int value = Wire.read();
+    if (value < 0) return false;
+    buf[i] = value;
   }
-  Wire.endTransmission();
-}
-
-void TAMC_GT911::readBlockData(uint8_t *buf, uint16_t reg, uint8_t size) {
-  Wire.beginTransmission(addr);
-  Wire.write(highByte(reg));
-  Wire.write(lowByte(reg));
-  Wire.endTransmission();
-  Wire.requestFrom(addr, size);
-  for (uint8_t i = 0; i < size; i++) {
-    buf[i] = Wire.read();
-  }
+  return true;
 }
 
 TP_Point::TP_Point(void) {

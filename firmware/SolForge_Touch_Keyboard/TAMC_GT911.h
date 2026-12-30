@@ -109,23 +109,17 @@ class TAMC_GT911 {
     void begin(uint8_t _addr=GT911_ADDR1);
     void reset();
     void setRotation(uint8_t rot);
-    void setResolution(uint16_t _width, uint16_t _height);
-    uint8_t getGesture(void);
     void read(void);
-    uint8_t isLargeDetect;
+    uint8_t isLargeDetect = 0;
     uint8_t touches = 0;
     bool isTouched = false;
     bool freshData = false;
-    TP_Point points[5];
+    TP_Point points[1];
 
   private:
-    void calculateChecksum();
-    void reflashConfig();
     TP_Point readPoint(uint8_t *data);
-    void writeByteData(uint16_t reg, uint8_t val);
-    uint8_t readByteData(uint16_t reg);
-    void writeBlockData(uint16_t reg, uint8_t *val, uint8_t size);
-    void readBlockData(uint8_t *buf, uint16_t reg, uint8_t size);
+    bool writeByteData(uint16_t reg, uint8_t val);
+    bool readBlockData(uint8_t *buf, uint16_t reg, uint8_t size);
     uint8_t rotation = ROTATION_NORMAL;
     uint8_t addr;
     uint8_t pinSda;
@@ -134,7 +128,6 @@ class TAMC_GT911 {
     uint8_t pinRst;
     uint16_t width;
     uint16_t height;
-    uint8_t configBuf[GT911_CONFIG_SIZE];
 };
 
 #endif // TAMC_GT911_H

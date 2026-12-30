@@ -21,6 +21,19 @@ for (const lang of ["ko", "en"]) {
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await openEditor(page, lang);
+    await expect(page.locator("[data-gk-button-theme]")).toHaveCount(4);
+    for (const [id, theme] of ["classic", "light", "dark", "amber"].entries()) {
+      const option = page.locator(`[data-gk-button-theme="${theme}"]`);
+      await option.click();
+      await expect(option).toHaveAttribute("aria-pressed", "true");
+      const token = await page.evaluate(async () => {
+        const { data } = await window.testTouch.prepareBoardConfig(0x310000);
+        return new DataView(data.buffer).getUint32(12, true);
+      });
+      expect(token >>> 24).toBe(0x54);
+      expect(token & 3).toBe(id);
+      await page.locator("#gkPreview").screenshot({ path: info.outputPath(theme + ".png") });
+    }
     await page.locator("#gkButtonName").fill(lang === "ko" ? "내비 실행" : "Navigation");
     await page.locator("#gkHoldMode").selectOption("1");
     await page.locator('[data-gk-key="Ctrl"]').click();
@@ -45,6 +58,8 @@ for (const lang of ["ko", "en"]) {
     expect(config[1234]).toBe(0x80);
     expect(config[1235]).toBe(97);
     expect(config[1244]).toBe(2);
+    expect(config[1232 + 16 * 12]).toBe(0);
+    expect(config[16 + 2 * 400 + 40 + 4 * 60 + 59]).toBe(28);
     expect(config[1232 + 17 * 12]).toBe(0);
     expect(config[16 + 2 * 400 + 40 + 5 * 60 + 59]).toBe(26);
     const checksum = (bytes) => {
@@ -99,6 +114,8 @@ test("gesture direction, cancellation, stationary footer and page boundaries", a
   await page.mouse.click(third.x, third.y);
   await page.waitForTimeout(220);
   await expect(page.locator("#gkActiveButton")).toContainText("3 페이지");
+  await expect(page.locator('[data-gk-button="4"]')).toBeDisabled();
+  await expect(page.locator('[data-gk-button="4"]')).toContainText("OBD");
   await expect(page.locator('[data-gk-button="5"]')).toBeDisabled();
   await drag(230, 50, 120, 50);
   await expect(page.locator("#gkActiveButton")).toContainText("3 페이지");

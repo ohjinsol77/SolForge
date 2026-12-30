@@ -4,7 +4,7 @@ This Arduino sketch targets the ESP32-S3 based ESP32-4827S043C / JC4827W543C cap
 
 On power-up the firmware initializes the display and touch controller, then shows the touch UI:
 
-- 3 × 2 cards, each 143 × 94 pixels, with 14 px top spacing
+- 3 × 2 cards, each 148 × 96 pixels, with 9 px top spacing
 - Fixed bottom page tabs; horizontal dragging moves only the button area
 - Immediate press feedback, 120 ms release feedback, 180 ms eased page settling
 - Optional 600 ms secondary action, or 150 ms repeat for a volume-only tap
@@ -15,10 +15,11 @@ Required Arduino packages:
 
 - ESP32 platform 3.3.7
 - U8g2 2.36.19
+- NimBLE-Arduino 2.3.6
 - AnimatedGIF 2.2.3 (vendored under `libraries/`, no manual install needed)
 
-New browser settings contain 18 px antialiased button/page labels and tintable
-32 px icon masks. The masks use 4-bit alpha, stay in memory-mapped flash, and
+New browser settings contain 19 px bold antialiased button/page labels and tintable
+32 px icon masks rendered at 40 px. The masks use 4-bit alpha, stay in memory-mapped flash, and
 blend with the active theme at runtime. Color app logos retain their embedded
 RGB565 assets. Long names use ellipsis rather than shrinking below legible size.
 Labels and icons are generated only for the configured buttons; a larger full
@@ -39,17 +40,39 @@ official U8g2 `bdfconv` tool when the source font or raster settings change.
 Compile with:
 
 ```powershell
-arduino-cli compile --fqbn "esp32:esp32:esp32s3:USBMode=default,CDCOnBoot=cdc,UploadMode=cdc,FlashMode=dio,FlashSize=4M,PartitionScheme=huge_app,UploadSpeed=921600" --build-property compiler.cpp.extra_flags=-DU8G2_FONT_SUPPORT --libraries firmware/SolForge_Touch_Keyboard/libraries firmware/SolForge_Touch_Keyboard
+arduino-cli compile --fqbn "esp32:esp32:esp32s3:USBMode=default,CDCOnBoot=cdc,UploadMode=cdc,FlashMode=dio,PSRAM=opi,FlashSize=4M,PartitionScheme=huge_app,UploadSpeed=921600" --build-property compiler.cpp.extra_flags=-DU8G2_FONT_SUPPORT --libraries firmware/SolForge_Touch_Keyboard/libraries firmware/SolForge_Touch_Keyboard
 ```
 
 The generated bootloader, partition table, boot app, and app binaries are published under `assets/firmware/grand-koleos-touch-keyboard/` for the browser uploader.
+
+## OBD over Bluetooth LE
+
+This build targets the capacitive ESP32-S3 board with 8 MB octal PSRAM.
+The framebuffer uses PSRAM. If unavailable, BLE stays disabled to protect the
+keyboard. Page 3, bottom center now opens OBD even with an older settings
+image. Move any previous shortcut from that slot before upgrading.
+
+While parked, put the car in READY, disconnect phone diagnostics, open OBD
+and select the KONNWEI adapter by name and address. BLE serial discovery
+supports FFF0, FFE0, 18F0 and Nordic UART services with writable and notifying
+or indicating characteristics. Classic-only SPP adapters are incompatible.
+The adapter's exact GATT layout and ECU responses require in-car verification.
+
+The firmware checks 0100, 0120 and 0140 as indicated by the preceding bitmap.
+If no listed PID is advertised, it tries five standard Monjaro engine readings
+individually (010D, 010C, 0105, 0104, 0111). This does not import a proprietary
+Car Scanner profile. No traction SOC, coding or fault clearing is implemented.
+The checklist shows up to 16 supported readings. Save one to six in NVS
+under gk/obdMask. Only those selected are polled. Missing or stale values
+show --. Back cancels edits or exits OBD. Home and screen timeout end the
+session. Set a longer display timeout if needed.
 
 ## Device settings
 
 The last button on the third page is the fixed Settings button. Tapping it opens a settings screen with back and home navigation:
 
 - brightness: 10 PWM backlight levels, applied immediately;
-- button theme: Classic Navy, Soft Light, or Obsidian Glow, applied immediately;
+- button theme: Classic Navy, Soft Light, Obsidian Glow, or Graphite Amber, applied immediately;
 - auto screen off: 10s, 30s, 1m, 3m, 5m, 10m, or off; the first touch wakes the backlight and restarts the timer;
 - screen orientation: normal or 180-degree rotation, with matching touch-coordinate rotation;
 - reboot: confirmation prompt before `ESP.restart()`.
@@ -57,6 +80,12 @@ The last button on the third page is the fixed Settings button. Tapping it opens
 Brightness, button theme, auto-off, and screen-orientation values are stored in NVS (namespace `gk`) and survive reboots. The firmware never sends HID key reports for the fixed Settings button.
 
 ## Browser-generated settings
+
+The reserved word at offset 12 carries an upload token with a 0x54 prefix
+and a two-bit theme index. The interaction checksum covers this word.
+The board applies each new token once, then retains local theme changes.
+Older images with a zero reserved word retain the NVS preference.
+
 
 The SolForge page generates a 44 KiB settings image and writes it to the start of the `spiffs` partition at `0x310000`. The original 1,216-byte v2 block remains compatible with existing settings and contains:
 
