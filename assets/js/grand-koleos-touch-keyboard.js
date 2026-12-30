@@ -1262,8 +1262,15 @@
     await new Promise((resolve) => setTimeout(resolve, 750));
   }
 
+  async function uploadFiles(manifest, files, keep) {
+    if (!keep) files.push(await prepareBoardConfig(Number(manifest.configAddress || 0x310000)));
+    return files;
+  }
+
   async function uploadFirmware() {
     if (!selectedPort || uploadBusy) return;
+    const keepConfig = document.querySelector("#gkKeepConfig");
+    keepConfig.disabled = true;
     uploadBusy = true;
     portButton.disabled = true;
     uploadButton.disabled = true;
@@ -1277,7 +1284,7 @@
       setUploadProgress(7, copy.firmwareLoading, true);
       const { manifest, files } = await loadFirmwarePackage();
       setUploadProgress(12, copy.firmwareValidating, true);
-      files.push(await prepareBoardConfig(Number(manifest.configAddress || 0x310000)));
+      await uploadFiles(manifest, files, keepConfig.checked);
       const { ESPLoader, Transport } = await import(flasherModuleUrl);
       setUploadProgress(18, copy.firmwareResetting, true);
       selectedPort = await resetIntoBootloader(selectedPort);
@@ -1339,6 +1346,7 @@
         }
       }
     } finally {
+      keepConfig.disabled = false;
       uploadBusy = false;
       portButton.disabled = false;
       uploadButton.disabled = !selectedPort;

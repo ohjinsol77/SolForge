@@ -18,6 +18,8 @@
 #include "USBHIDKeyboard.h"
 #include "TAMC_GT911.h"
 #include "ObdLink.h"
+#include "Wireless.h"
+#include <qrcode.h>
 
 // Change this if the touch axes need to be mirrored or swapped.
 #define TOUCH_ROTATION ROTATION_INVERTED
@@ -225,7 +227,7 @@ static uint32_t feedbackUntilMs = 0;
 static int8_t feedbackButton = -1;
 static uint8_t holdProgress = 0;
 
-enum class SettingsScreen : uint8_t { Off = 0, Menu, Brightness, Theme, AutoOff, Orientation, RebootConfirm, Obd };
+enum class SettingsScreen : uint8_t { Off = 0, Menu, Brightness, Theme, AutoOff, Orientation, RebootConfirm, Obd, Wireless };
 static SettingsScreen settingsScreen = SettingsScreen::Off;
 static uint8_t backlightLevel = 8;
 static uint8_t autoOffIndex = kDefaultAutoOffIndex;
@@ -283,7 +285,7 @@ static void clearStoredConfig() {
   storedConfigValid = interactionConfigValid = false;
 }
 
-static void loadStoredConfig() {
+static void loadStoredConfig(size_t offset=0) {
   clearStoredConfig();
   const esp_partition_t *partition = esp_partition_find_first(
       ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, nullptr);
@@ -292,14 +294,14 @@ static void loadStoredConfig() {
   if (!partition || partition->size < baseSize) return;
   const size_t length = partition->size >= totalSize ? totalSize : baseSize;
   const void *mapped = nullptr;
-  if (esp_partition_mmap(partition, 0, length, ESP_PARTITION_MMAP_DATA, &mapped, &interactionMapping) == ESP_OK) {
+  if (esp_partition_mmap(partition, offset, length, ESP_PARTITION_MMAP_DATA, &mapped, &interactionMapping) == ESP_OK) {
     storedConfig = static_cast<const StoredTouchConfig *>(mapped);
     if (length == totalSize) {
       interactionConfig = reinterpret_cast<const InteractionConfig *>(static_cast<const uint8_t *>(mapped) + baseSize);
     }
   } else {
     legacyCopy = static_cast<StoredTouchConfig *>(malloc(baseSize));
-    if (!legacyCopy || esp_partition_read(partition, 0, legacyCopy, baseSize) != ESP_OK) {
+    if (!legacyCopy || esp_partition_read(partition, offset, legacyCopy, baseSize) != ESP_OK) {
       clearStoredConfig();
       return;
     }
@@ -1155,10 +1157,16 @@ static void drawSettingsRow(int16_t y, const char *label, bool highlighted, bool
 }
 
 static void renderSettingsMenu() {
-  const char *items[5] = {uiText("밝기 조절", "Brightness"), uiText("버튼 테마", "Button theme"), uiText("자동 화면 꺼짐", "Screen timeout"), uiText("화면 방향", "Orientation"), uiText("재부팅", "Restart")};
-  drawSettingsHeader(uiText("설정", "Settings"));
-  for (uint8_t i = 0; i < 5; ++i) {
-    drawSettingsRow(48 + i * 38, items[i], false, settingsPressedZone == (int16_t)(100 + i));
+  const char *items[] = {uiText("밝기 조절","Brightness"),uiText("버튼 테마","Theme"),
+    uiText("자동 화면 꺼짐","Timeout"),uiText("화면 방향","Orientation"),
+    uiText("무선 설정","Wireless setup"),uiText("재부팅","Restart")};
+  drawSettingsHeader(uiText("설정","Settings"));
+  for(int i=0;i<6;++i) {
+    int x=10+(i%2)*234,y=52+(i/2)*72;
+    auto fill=settingsPressedZone==100+i?settingsPanelPressed():settingsPanel();
+    gfx->fillRoundRect(x,y,226,64,10,fill);
+    gfx->drawRoundRect(x,y,226,64,10,i==4?settingsAccent():settingsLine());
+    drawCenteredText(x,y,226,64,items[i],1,i==4?settingsAccent():textColor(),fill);
   }
 }
 
@@ -1230,9 +1238,11 @@ static void renderSettingsReboot() {
 }
 
 #include "ObdScreen.h"
+#include "WirelessScreen.h"
 
 static void renderSettingsScreen() {
   switch (settingsScreen) {
+    case SettingsScreen::Wireless: drawWireless(); break;
     case SettingsScreen::Obd:
       drawObd();
       break;
@@ -1267,13 +1277,12 @@ static int16_t settingsZoneAt(int16_t x, int16_t y) {
     if (x >= screenWidth - 64) return 1;
     return -1;
   }
+  if (settingsScreen==SettingsScreen::Wireless) return y>=222 ? 750 : -1;
   if (settingsScreen==SettingsScreen::Obd) return obdZone(x,y);
   switch (settingsScreen) {
     case SettingsScreen::Menu: {
-      if (y >= 48 && y < 238) {
-        const int16_t row = (y - 48) / 38;
-        if (row < 5 && (y - 48) % 38 < 34) return 100 + row;
-      }
+      if(x>=10 && x<470 && y>=52 && y<260 && (x-10)%234<226 && (y-52)%72<64)
+        return 100+2*((y-52)/72)+(x-10)/234;
       break;
     }
     case SettingsScreen::Brightness: {
@@ -1314,6 +1323,7 @@ static int16_t settingsZoneAt(int16_t x, int16_t y) {
 }
 
 static void settingsTap(int16_t zone) {
+  if (settingsScreen==SettingsScreen::Wireless) { closeWireless(); return; }
   if (settingsScreen==SettingsScreen::Obd) { obdTap(zone); return; }
   if (zone == 0) {
     if (settingsScreen == SettingsScreen::Menu) {
@@ -1331,7 +1341,7 @@ static void settingsTap(int16_t zone) {
   }
   switch (settingsScreen) {
     case SettingsScreen::Menu:
-      if (zone >= 100 && zone < 105) {
+      if (zone >= 100 && zone < 106) {
         if (zone == 100) {
           settingsScreen = SettingsScreen::Brightness;
         } else if (zone == 101) {
@@ -1340,7 +1350,7 @@ static void settingsTap(int16_t zone) {
           settingsScreen = SettingsScreen::AutoOff;
         } else if (zone == 103) {
           settingsScreen = SettingsScreen::Orientation;
-        } else {
+        } else if(zone==104) { openWireless(); } else {
           settingsScreen = SettingsScreen::RebootConfirm;
         }
       }
@@ -1894,7 +1904,8 @@ void setup() {
   initBacklight();
   setBacklight(false);
 
-  loadStoredConfig();
+  wireless::boot();
+  loadStoredConfig(wireless::current());
   loadDeviceSettings();
 
   // Keep the proven HID/CDC startup order from the stable non-animation build.
@@ -1952,7 +1963,8 @@ void loop() {
 
   advanceAnimations();
   handleTouchFrame();
-  handleSleepTimeout();
+  if(settingsScreen==SettingsScreen::Wireless) pollWireless();
+  else handleSleepTimeout();
   if (settingsScreen==SettingsScreen::Obd && (obdDrawn!=obd::state.load() ||
       (obdDrawn==obd::Live && !obdEditing && millis()-obdFrame>=400))) uiDirty=true;
 

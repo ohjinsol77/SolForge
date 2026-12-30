@@ -118,6 +118,8 @@
               </div>
               <div class="gk-upload-actions">
                 <p data-i18n="tools.grand-koleos-touch-keyboard.upload.instructions">보드를 USB-C 데이터 케이블로 연결하고 ESP32-S3 포트를 선택한 뒤 현재 설정을 보드에 적용하세요. 완료될 때까지 케이블을 분리하지 마세요.</p>
+                <label style="display:flex;gap:.6rem;align-items:center;min-height:44px"><input type="checkbox" id="gkKeepConfig" style="width:20px;height:20px;flex:none"><span data-i18n="tools.grand-koleos-touch-keyboard.upload.keep">기존 보드 설정 유지 · 펌웨어만 업데이트</span></label>
+                <p data-i18n="tools.grand-koleos-touch-keyboard.upload.wireless">무선 설정은 보드의 3페이지 → 설정 → 무선 설정에서 시작하세요.</p>
                 <div class="button-row"><button type="button" class="secondary-link" id="gkPortButton" data-i18n="tools.grand-koleos-touch-keyboard.upload.selectPort">USB 포트 선택</button><button type="button" class="primary-link" id="gkUploadButton" disabled data-i18n="tools.grand-koleos-touch-keyboard.upload.button">현재 설정을 보드에 적용</button></div>
                 <div class="gk-upload-progress-row" id="gkUploadProgressRow" hidden><progress class="gk-upload-progress" id="gkUploadProgress" max="100" value="0" aria-label="펌웨어 업로드 진행률" data-i18n-attrs="aria-label:tools.grand-koleos-touch-keyboard.upload.progressLabel"></progress><strong id="gkUploadPercent">0%</strong></div>
                 <p class="gk-upload-status" id="gkUploadStatus" aria-live="polite" data-i18n="tools.grand-koleos-touch-keyboard.upload.status.pending">ESP32-S3 USB 포트를 선택하면 업로드할 수 있습니다.</p>
@@ -131,6 +133,6 @@
     </div>
     <script src="../assets/js/app.js?v=20260803-categories"></script>
     <script src="../assets/vendor/spark-md5-3.0.2.min.js"></script>
-    <script src="../assets/js/grand-koleos-touch-keyboard.js?v=20260824-page1-default"></script>
+    <script src="../assets/js/grand-koleos-touch-keyboard.js?v=20261217-wireless"></script>
   </body>
 </html>

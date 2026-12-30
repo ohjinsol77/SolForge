@@ -1,0 +1,257 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SolForge · Keyboard</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:600px;background:#101319;color:#f4f6fa;font:16px/1.5 system-ui,sans-serif;padding:16px 14px 114px}h1{font-size:23px;margin:0}small,p{color:#bac6d6;font-size:14px}button,select,input{font:inherit;color:inherit;background:#252d3a;padding:10px;border:1px solid #455267;border-radius:10px;min-height:46px;max-width:100%}button{font-weight:650;cursor:pointer;overflow-wrap:anywhere;touch-action:manipulation}button:disabled{opacity:.55;cursor:default}button.on,button.primary{background:#ffc062;color:#16191e;border-color:#ffc062}label{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:10px 0}input[type=text]{width:62%}input[type=checkbox]{width:24px;min-height:24px;accent-color:#ffc062}summary{padding:16px 0;font-weight:bold;cursor:pointer}details{border-top:1px solid #38404e;padding-bottom:4px}.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin:12px 0}.grid button{padding:7px 2px;font-size:14px}#cards button{min-height:88px;color:var(--ink);background:var(--surface);border-color:var(--edge)}img{width:33px;height:33px;display:block;margin:2px auto}#cards span{display:block;text-overflow:ellipsis;white-space:nowrap;overflow:hidden}.bar{display:flex;gap:8px;align-items:center;justify-content:space-between}footer{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:min(100%,600px);background:#101319;padding:8px 14px max(12px,env(safe-area-inset-bottom));border-top:1px solid #38404e}footer button{flex:1}#msg{font-size:14px;color:#ffc062;display:block;padding-bottom:6px}dialog{color:inherit;background:#161c26;width:min(100%,560px);border:none;border-radius:18px 18px 0 0;margin:auto auto 0;max-height:91dvh;padding:16px}dialog::backdrop{background:#000a}#keys,#icons{grid-template-columns:repeat(auto-fit,minmax(70px,1fr));max-height:30vh;overflow:auto}#icons{grid-template-columns:repeat(5,1fr)}#icons .on img{filter:brightness(.35)}#actions button{width:100%;margin:4px 0}#readings label{flex:1;justify-content:start}#readings button{min-width:44px}#combo{color:#ffcc83}#apply{position:sticky;bottom:0;width:100%}#lang{font-size:14px}a{color:#ffca77}
+</style>
+<body>
+<div class=bar><h1>SolForge <small>Keyboard</small></h1><button id=lang></button></div>
+<p id=hint></p>
+<main hidden>
+<div id=cards class=grid></div><div id=tabs class=grid></div>
+<label><span id=pageTitle></span><input type=text maxlength=13 id=page></label>
+<details><summary id=screen></summary><div id=themes class=grid style="grid-template-columns:1fr 1fr"></div>
+<label><span id=brightTitle></span><input type=range id=bright min=1 max=10><output id=level></output></label>
+<label><span id=timeTitle></span><select id=time></select></label>
+<label><span id=flipTitle></span><input type=checkbox id=flip></label></details>
+<details><summary id=obd></summary><p id=peer></p>
+<label><span id=autoTitle></span><input type=checkbox id=auto></label>
+<label><span id=forgetTitle></span><input type=checkbox id=forget></label>
+<p id=known></p><div id=readings></div></details>
+<details><summary id=backupTitle></summary><div id=actions>
+<button id=download></button><button id=restore></button><input type=file hidden id=file>
+<button id=previous></button><button id=reset></button></div><p id=info></p></details>
+<footer><output id=msg aria-live=polite></output><div class=bar><button id=exit></button><button class=primary id=save></button></div></footer>
+</main>
+<dialog id=editor><div class=bar><b id=editTitle></b><button id=cancel>✕</button></div>
+<label><span id=nameTitle></span><input type=text id=name maxlength=15></label>
+<details><summary id=iconTitle></summary><div class=grid id=icons></div></details>
+<label><span id=holdTitle></span><select id=mode></select></label>
+<div class=bar><button id=tap></button><button id=hold></button><button id=clear></button></div>
+<p id=combo></p><div class=grid id=keys></div><button class=primary id=apply></button></dialog>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+let lang=navigator.language.startsWith("ko")?"ko":"en";
+const t=(ko,en)=>lang==="ko"?ko:en;
+const labelFont='system-ui,"Malgun Gothic",sans-serif';
+const buttonText=i=>String(i+1);
+let buttonTheme="classic",current=0,known=0,order=[],original,metadata,dirty=false;
+function renderPreview(){}
+/*SHARED*/
+const defaults=JSON.stringify(pageStates);
+const themeIds=[...buttonThemes.keys()];
+const keyIds=[...keyLabels.keys()];
+const reverse=new Map(keyIds.map(k=>[keyboardCode(k),k]));
+const media=new Map([...consumerCodes].map(([k,v])=>[v,k]));
+const size=45056,extra=42920;
+const text=(id,ko,en)=>$(id).textContent=t(ko,en);
+const notify=(ko,en)=>text("msg",ko,en);
+function button(parent,name,click,on=false){
+ const b=document.createElement("button");b.textContent=name;b.onclick=click;
+ if(on)b.className="on";parent.append(b);return b;
+}
+function options(id,arr){
+ const old=$(id).selectedIndex;
+ $(id).replaceChildren(...arr.map((v,i)=>new Option(v,i)));
+ $(id).selectedIndex=Math.max(0,old);
+}
+function labels(){
+ document.documentElement.lang=lang;
+ text("lang","English","한국어");
+ text("hint","주차 중에만 설정하세요. 5분간 조작이 없으면 종료됩니다.","Park before editing. Setup closes after 5 idle minutes.");
+ text("pageTitle","페이지 이름","Page name");text("screen","화면 및 테마","Display & theme");
+ text("brightTitle","밝기","Brightness");text("timeTitle","자동 꺼짐","Screen timeout");text("flipTitle","180도 회전","Rotate 180°");
+ text("obd","OBD 표시 설정","OBD readings");text("autoTitle","OBD 진입 시 자동 연결","Auto-connect when opening OBD");
+ text("forgetTitle","기기 등록 해제","Forget adapter");text("backupTitle","백업 및 복원","Backup & restore");
+ text("download","현재 편집본 다운로드","Download current draft");text("restore","파일에서 불러오기","Load backup");
+ text("previous","이전 저장본 불러오기","Load previous settings");text("reset","기본 설정 불러오기","Load defaults");
+ text("info","JC4827W543C · ESP32-S3 · 44KB / 적용 전까지 보드에 저장되지 않습니다. 브라우저에서 파일 저장이 안 되면 Safari 또는 Chrome으로 접속하세요.","JC4827W543C · ESP32-S3 · 44 KiB. Changes stay in the draft until saved. Use Safari or Chrome for file downloads.");
+ text("exit","저장 없이 종료","Discard & exit");text("save","저장 및 적용","Save & apply");
+ text("editTitle","버튼 편집","Edit button");text("nameTitle","이름","Name");text("iconTitle","아이콘 선택","Choose icon");
+ text("holdTitle","길게 누르기","Hold action");text("tap","짧게","Tap");text("hold","길게","Hold");text("clear","비우기","Clear");
+ text("apply","편집 완료","Done");
+ options("time",[10,30,60,180,300,600].map(v=>v+t("초","s")).concat(t("사용 안 함","Off")));
+ options("mode",[t("사용 안 함","Off"),t("다른 단축키","Shortcut"),t("음량 반복","Repeat volume")]);
+ $("peer").textContent=metadata[2]||t("보드의 OBD에서 먼저 연결하세요.","Connect from the board’s OBD screen first.");
+ text("known",known?"최근 확인한 항목 · 최대 6개":"지원 여부 미확인 · 최대 6개",known?"Last supported readings · up to 6":"Support unknown · up to 6");
+ $("previous").disabled=metadata[1]!=="1";
+ $("info").textContent+=" · 2026.12.17 Wi-Fi";
+}
+function picture(id){const img=new Image();img.src=getIconImage(id).src;img.alt=iconLabel(id);return img}
+function paint(){
+ const theme=buttonThemes.get(buttonTheme);
+ for(const [k,v] of Object.entries({ink:theme.text,surface:theme.cardIdle,edge:theme.cardBorder})) $("cards").style.setProperty("--"+k,v);
+ for(const id of ["cards","tabs","themes","readings"]) $(id).replaceChildren();
+ $("page").value=pageStates[current].name;
+ $("level").value=$("bright").value;
+ pageStates.forEach((p,i)=>button($("tabs"),displayPageName(i),()=>{current=i;paint()},i===current));
+ pageStates[current].icons.forEach((id,i)=>{
+   const b=button($("cards"),"",()=>edit(i));b.disabled=isFixedButton(current,i);
+   const span=document.createElement("span");span.textContent=displayButtonName(current,i);
+   const img=picture(id);if(buttonTheme==="light"&&!["chrome","tmap","youtube"].includes(id))img.style.filter="brightness(.24)";
+   b.append(img,span);
+ });
+ themeIds.forEach((id,i)=>{
+   const b=button($("themes"),(lang==="ko"?["클래식 네이비","소프트 라이트","옵시디언 글로우","그래파이트 앰버"]:["Classic Navy","Soft Light","Obsidian Glow","Graphite Amber"])[i],()=>{buttonTheme=id;paint();preview()},buttonTheme===id);
+   b.style.borderBottom="4px solid "+buttonThemes.get(id).pageDot;
+ });
+ const ids=sensors.map((_,i)=>i).filter(i=>!known||(known&(1<<i)));
+ [...order,...ids.filter(i=>!order.includes(i))].forEach(i=>{
+   const row=document.createElement("div");row.className="bar";
+   const label=document.createElement("label"),box=document.createElement("input");
+   box.type="checkbox";box.checked=order.includes(i);box.disabled=!box.checked&&order.length>=6;
+   box.onchange=()=>{order=box.checked?[...order,i]:order.filter(k=>k!==i);paint();changed()};
+   label.append(box,sensors[i][lang==="ko"?0:1]);row.append(label);
+   if(box.checked)for(const d of [-1,1]){
+     const j=order.indexOf(i);
+     button(row,d<0?"↑":"↓",()=>{[order[j],order[j+d]]=[order[j+d],order[j]];paint();changed()}).disabled=j+d<0||j+d>=order.length;
+   }
+   $("readings").append(row);
+ });
+}
+function edit(i){
+ const p=pageStates[current],actions=[p.assignments[i].slice(),p.holds[i].slice()];
+ let target=0,icon=p.icons[i];
+ $("name").value=p.labels[i];$("mode").selectedIndex=p.holdModes[i];$("icons").replaceChildren();
+ for(const item of iconCatalog){
+  const b=button($("icons"),"",()=>{icon=item.id;for(const el of $("icons").children)el.classList.toggle("on",el===b)},item.id===icon);
+  b.append(picture(item.id));
+ }
+ function keys(){
+  const repeat=actions[0].length===1 && ["Volume Up","Volume Down"].includes(actions[0][0]);
+  $("mode").options[2].disabled=!repeat;
+  if(!repeat&&$("mode").selectedIndex===2)$("mode").selectedIndex=0;
+  $("hold").disabled=$("mode").selectedIndex!==1;
+  if($("hold").disabled)target=0;
+  $("tap").className=target?"":"on";$("hold").className=target?"on":"";
+  const list=actions[target];$("combo").textContent=list.join(" + ")||t("키를 최대 3개 선택하세요","Choose up to 3 keys");
+  $("keys").replaceChildren();
+  for(const k of keyIds){
+    const active=list.includes(k);
+    button($("keys"),keyLabels.get(k)||k,()=>{
+      if(active)list.splice(list.indexOf(k),1);else list.push(k);
+      keys();
+    },active).disabled=!active&&(list.length>=3||(consumerCodes.has(k)&&list.some(x=>consumerCodes.has(x))));
+  }
+ }
+ $("tap").onclick=()=>{target=0;keys()};$("hold").onclick=()=>{target=1;keys()};
+ $("mode").onchange=()=>{target=Number($("mode").selectedIndex===1);keys()};
+ $("clear").onclick=()=>{actions[target]=[];keys()};
+ $("cancel").onclick=()=>$("editor").close();
+ $("apply").onclick=()=>{
+   let mode=$("mode").selectedIndex;
+   if(mode===1&&!actions[1].length)return alert(t("길게 누를 키를 지정하세요.","Choose a hold shortcut."));
+   p.labels[i]=icon!==p.icons[i]&&$("name").value===iconLabel(p.icons[i])?"":$("name").value.trim();p.icons[i]=icon;p.assignments[i]=actions[0];
+   p.holds[i]=mode===1?actions[1]:[];p.holdModes[i]=mode;
+   $("editor").close();paint();changed();
+ };
+ keys();$("editor").showModal();
+}
+function unpack(bytes,initial=false){
+ if(bytes.length!==size)throw Error("size");
+ const v=new DataView(bytes.buffer,bytes.byteOffset,size),u=i=>v.getUint32(i,true);
+ const bad=()=>{throw Error("invalid")};
+ if(u(extra)!==0x31465753||u(size-4)!==fnv1a32(bytes.subarray(0,size-4)))bad();
+ if(initial && u(0)!==0x4B474653){
+   resetDraft();
+   notify("기본값으로 시작합니다. 저장하면 보드에 적용됩니다.","Starting with defaults. Save to apply.");
+   return;
+ }
+ const legacy=initial && u(1216)!==0x31584B47;
+ if(u(0)!==0x4B474653||u(4)!==0x04b00002||u(8)!==fnv1a32(bytes.subarray(16,1216))||
+    (!legacy && (u(1216)!==0x31584B47||u(1220)!==(41688<<16|1)>>>0||u(1228)>1||
+    u(1224)!==((fnv1a32(bytes.subarray(0,1216))^fnv1a32(bytes.subarray(1228,extra)))>>>0))))bad();
+ const string=(at,n)=>{
+   const part=bytes.subarray(at,at+n),end=part.indexOf(0);if(end<0)bad();
+   return new TextDecoder("utf-8",{fatal:true}).decode(part.subarray(0,end));
+ };
+ function combo(at){
+   const count=bytes[at],usage=v.getUint16(at+9,true);if(count+(usage?1:0)>3)bad();
+   const keys=[...bytes.subarray(at+1,at+1+count)].map(n=>reverse.get(n));
+   if(usage)keys.push(media.get(usage));if(keys.some(x=>!x))bad();return keys;
+ }
+ const draft=JSON.parse(defaults);
+ draft.forEach((p,j)=>{
+   const offset=16+j*400;p.name=string(offset,40);
+   for(let i=0;i<6;i++){
+     if(isFixedButton(j,i))continue;
+     const b=offset+40+i*60,a=1232+(j*6+i)*12;
+     p.icons[i]=iconCatalog[bytes[b+59]]?.id;if(!p.icons[i])bad();
+     p.labels[i]=string(b,48);p.assignments[i]=combo(b+48);if(legacy)continue; p.holds[i]=combo(a+1);p.holdModes[i]=bytes[a];
+     if(bytes[a]>2||bytes[a]===2&&!(p.assignments[i].length===1&&["Volume Down","Volume Up"].includes(p.assignments[i][0])))bad();
+   }
+ });
+ const [theme,bright,time,flip,auto,forget]=bytes.slice(extra+8,extra+14);
+ if(theme>3||!bright||bright>10||time>6||flip>1||auto>1||forget>1||u(extra+4)>65535)bad();
+ const sorted=[...bytes.slice(extra+14,extra+20)].filter(i=>i!==255);
+ if(new Set(sorted).size!==sorted.length||sorted.some(i=>i>=16))bad();
+ const mask=u(extra+4);
+ const chosen=[...new Set([...sorted,...sensors.map((_,i)=>i)])].filter(i=>mask&(1<<i));
+ if(chosen.length>6)bad();
+ if(!initial){lang=u(1228)?"en":"ko";labels()}
+ order=chosen;
+ pageStates.splice(0,3,...draft);buttonTheme=themeIds[theme];$("bright").value=bright;
+ $("time").selectedIndex=time;$("flip").checked=!!flip;$("auto").checked=!!auto;$("forget").checked=false;
+ paint();
+}
+function resetDraft(){
+ pageStates.splice(0,3,...JSON.parse(defaults));buttonTheme="classic";$("bright").value=8;
+ $("time").selectedIndex=1;$("flip").checked=$("auto").checked=$("forget").checked=false;order=[];paint();
+}
+async function pack(){
+ const {data}=await prepareBoardConfig(0),v=new DataView(data.buffer);
+ v.setUint32(extra,0x31465753,true);v.setUint32(extra+4,order.reduce((a,i)=>a|(1<<i),0),true);
+ data.set([themeIds.indexOf(buttonTheme),+$("bright").value,$("time").selectedIndex,+$("flip").checked,+$("auto").checked,+$("forget").checked],extra+8);
+ data.fill(255,extra+14,extra+20);data.set(order,extra+14);v.setUint32(size-4,fnv1a32(data.subarray(0,size-4)),true);return data;
+}
+async function request(path,body){
+ const r=await fetch("/"+path,{method:body?"POST":"GET",body,headers:{"X-SF":"1"},cache:"no-store"});
+ if(!r.ok)throw Error(r.status);return r;
+}
+function changed(){dirty=true;notify("저장 전 변경사항이 있습니다","Unsaved changes")}
+function failed(){notify("연결 또는 파일을 확인하세요. 저장 결과는 재접속 후 확인하세요.","Check connection or file. Reconnect to verify saved settings.")}
+let timer;
+function preview(){
+ changed();$("level").value=$("bright").value;clearTimeout(timer);
+ timer=setTimeout(()=>request("preview",new Uint8Array([themeIds.indexOf(buttonTheme),+$("bright").value])).catch(failed),180);
+}
+$("page").oninput=()=>{pageStates[current].name=$("page").value;$("tabs").children[current].textContent=displayPageName(current);changed()};
+$("bright").oninput=preview;
+for(const k of ["time","flip","auto","forget"])$(k).onchange=changed;
+$("lang").onclick=()=>{lang=lang==="ko"?"en":"ko";labels();paint();changed()};
+$("download").onclick=async()=>{
+ try{
+  const blob=new Blob([await pack()],{type:"application/octet-stream"});
+  const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="SolForge-"+Date.now()+".sfkb";
+  document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+ }catch{failed()}
+};
+$("restore").onclick=()=>$("file").click();
+$("file").onchange=async()=>{
+ try{const file=$("file").files[0];if(!file||file.size!==size)throw Error();
+ unpack(new Uint8Array(await file.arrayBuffer()));preview()}catch{failed()}finally{$("file").value=""}
+};
+$("previous").onclick=async()=>{try{unpack(new Uint8Array(await(await request("previous")).arrayBuffer()));preview()}catch{failed()}};
+$("reset").onclick=()=>{if(confirm(t("편집 내용을 초기화할까요?","Reset draft to defaults?"))){resetDraft();preview()}};
+async function finish(save){
+ if(!save&&dirty&&!confirm(t("저장하지 않고 종료할까요?","Discard changes?")))return;
+ clearTimeout(timer);$("save").disabled=$("exit").disabled=true;
+ try{
+   await request(save?"save":"exit",save?await pack():new Uint8Array([1]));
+   document.querySelector("main").hidden=true;
+   $("lang").hidden=true;
+   $("hint").textContent=save?t("저장 완료. 보드에서 Wi-Fi가 종료됩니다.","Saved. Wi-Fi is closing."):t("저장하지 않고 종료했습니다.","Exited without saving.");
+ }catch{$("save").disabled=$("exit").disabled=false;failed()}
+}
+$("save").onclick=()=>finish(true);$("exit").onclick=()=>finish(false);
+(async()=>{
+ try{
+  metadata=(await(await request("info")).text()).split(",");known=+metadata[0];
+  original=new Uint8Array(await(await request("config")).arrayBuffer());
+  if(original[0]===83 && original[1216]===71)lang=original[1228]?"en":"ko";
+  labels();unpack(original,true);document.querySelector("main").hidden=false;
+  let last=Date.now();
+  document.addEventListener("pointerdown",()=>{if(Date.now()-last>30000){last=Date.now();request("info").catch(failed)}});
+ }catch(e){console.error(e);text("hint","보드의 무선 설정을 다시 열고 연결하세요.","Reopen wireless setup and reconnect.")}
+})();
+</script></body></html>

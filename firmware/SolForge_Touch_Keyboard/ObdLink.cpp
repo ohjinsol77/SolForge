@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include <Preferences.h>
 #include <NimBLEDevice.h>
 #include "ObdLink.h"
 
@@ -13,6 +14,8 @@ unsigned deviceCount;
 uint32_t supported;
 bool monjaroFallback;
 static std::atomic<bool> cancel{false}, running{false};
+bool busy(){ return running.load(); }
+uint8_t displayOrder[6];
 static NimBLEClient *client;
 static NimBLERemoteCharacteristic *tx;
 static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
@@ -88,6 +91,16 @@ static State session() {
     matches[deviceCount++] = d;
   }
   if (!deviceCount) return NotFound;
+  Preferences prefs;
+  prefs.begin("gk",false);
+  memset(displayOrder,255,6);
+  if(prefs.getBytesLength("obdOrder")==6) prefs.getBytes("obdOrder",displayOrder,6);
+  if(prefs.getBool("obdAuto",false)) {
+    String peer=prefs.getString("obdPeer","");
+    for(unsigned i=0;i<deviceCount;++i)
+      if(peer==matches[i]->getAddress().toString().c_str()) choice=i;
+  }
+  prefs.end();
   state = Choose;
   while (!cancel && choice < 0) delay(40);
   if (cancel || unsigned(choice.load())>=deviceCount) return Idle;
@@ -96,6 +109,7 @@ static State session() {
   if (!client) return LinkError;
   client->setConnectTimeout(6000);
   if (!client->connect(matches[choice.load()]) || cancel || !openSerial()) return LinkError;
+  String peer=matches[choice.load()]->getAddress().toString().c_str();
   scan->clearResults();
   if (!command("ATZ\r",4000)) return LinkError;
   for (auto cmd : {"ATE0\r","ATL0\r","ATS0\r","ATH0\r","ATSP0\r"})
@@ -126,6 +140,10 @@ static State session() {
   }
   if (!supported) return NoData;
   selected = selection(supported, selected.load());
+  prefs.begin("gk",false);
+  if(prefs.getUInt("obdKnown",0)!=supported) prefs.putUInt("obdKnown",supported);
+  if(prefs.getString("obdPeer","")!=peer) prefs.putString("obdPeer",peer);
+  prefs.end();
   state = Live;
   int misses = 0;
   for (unsigned i=0; !cancel; i=(i+1)%count) {

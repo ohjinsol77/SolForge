@@ -9,6 +9,7 @@
 #include <vector>
 #include "TAMC_GT911.cpp"
 #include "ObdLink.h"
+#include "WirelessStore.h"
 using std::min;
 using std::max;
 template<class T, class L, class H> T constrain(T value, L low, H high) { return min((T)high, max((T)low, value)); }
@@ -90,6 +91,7 @@ int selectedInk();
 static void wakeDisplay() { backlightOn = true; noteActivity(); }
 static void enterSettings() { settingsScreen = SettingsScreen::Menu; touchHeld = false; }
 namespace obd {
+  uint8_t displayOrder[6]={255,255,255,255,255,255};
   std::atomic<State> state{Idle};
   std::atomic<int> choice{-1}, values[count];
   std::atomic<uint32_t> selected{0}, timestamps[count];
@@ -151,6 +153,45 @@ void frame(uint32_t after, bool down, int16_t x = 80, int16_t y = 55, bool fresh
   samplePressed = down; sampleX = x; sampleY = y;
   touch.freshData = fresh; touch.touches = down ? 1 : 0;
   advanceAnimations(); handleTouchFrame();
+}
+
+struct SimFlash {
+  std::vector<uint8_t> data=std::vector<uint8_t>(4*wireless::Stride,255);
+  int fault=0;
+  bool read(size_t a,void *p,size_t n){memcpy(p,data.data()+a,n);return true;}
+  bool erase(size_t a,size_t n){memset(data.data()+a,255,n);return fault!=1;}
+  bool write(size_t a,const void *p,size_t n){
+    bool fail=(fault==2 && n==wireless::Size)||(fault==3 && n==sizeof(wireless::Record));
+    memcpy(data.data()+a,p,fail?n/2:n);
+    return !fail;
+  }
+  const uint8_t *map(size_t a){return data.data()+a;}
+  void unmap(){}
+};
+
+static void journalTest(std::vector<uint8_t> bytes){
+  using namespace wireless;
+  SimFlash io;
+  Journal j;
+  memcpy(io.data.data(),bytes.data(),Size);
+  j.scan(io); assert(!j.seq);
+  Options opt{Format,3,3,8,1,0,1,0,{1,0,255,255,255,255}};
+  seal(bytes.data(),opt);
+  assert(valid(bytes.data()) && j.commit(io,bytes.data()));
+  for(int step=1;step<=3;++step){
+    io.fault=step;
+    assert(!j.commit(io,bytes.data()));j.scan(io);assert(j.seq==1);
+  }
+  io.fault=0;
+  for(int i=2;i<9;++i){
+    opt.brightness=i;seal(bytes.data(),opt);
+    assert(j.commit(io,bytes.data()));j.scan(io);
+    assert(j.seq==unsigned(i) && j.previous==unsigned(i-1));
+  }
+  io.data[j.offset(8)+48]^=1;j.scan(io);assert(j.seq==7);
+  io.data[12]^=1;j.scan(io);assert(!j.seq);
+  bytes[100]^=1; assert(!valid(bytes.data()));bytes[100]^=1;
+  opt.brightness=0;seal(bytes.data(),opt);assert(!valid(bytes.data()));
 }
 
 int main(int argc, char **argv) {
@@ -293,6 +334,8 @@ int main(int argc, char **argv) {
     std::ifstream file(argv[i], std::ios::binary);
     flash.assign(std::istreambuf_iterator<char>(file), {});
     assert(flash.size() == 45056);
+    if(wireless::word(flash.data()+wireless::Extra)==wireless::Format) assert(wireless::valid(flash.data()));
+    journalTest(flash);
     partition.size = flash.size();
     storedConfigValid = interactionConfigValid = false;
     loadStoredConfig();

@@ -14,4 +14,6 @@ extern uint32_t supported;
 extern bool monjaroFallback;
 void start(uint32_t saved);
 void stop();
+bool busy();
+extern uint8_t displayOrder[6];
 }

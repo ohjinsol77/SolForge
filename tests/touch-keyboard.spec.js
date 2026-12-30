@@ -9,7 +9,7 @@ async function openEditor(page, lang) {
   // Expose the real encoder only in the test response, never in shipped code.
   await page.route("**/assets/js/grand-koleos-touch-keyboard.js*", async (route) => {
     const source = fs.readFileSync(path.join(root, "assets/js/grand-koleos-touch-keyboard.js"), "utf8");
-    await route.fulfill({ contentType: "application/javascript", body: source.replace("  initializePortSelector();", "  initializePortSelector(); window.testTouch = { prepareBoardConfig, pageStates, loadFirmwarePackage };") });
+    await route.fulfill({ contentType: "application/javascript", body: source.replace("  initializePortSelector();", "  initializePortSelector(); window.testTouch = { prepareBoardConfig, pageStates, loadFirmwarePackage, uploadFiles };") });
   });
   await page.route(/googlesyndication|doubleclick/, (route) => route.abort());
   await page.goto(`${base}/${lang}/tools/grand-koleos-touch-keyboard.html`);
@@ -133,11 +133,15 @@ test("mobile layout, long labels and reduced motion", async ({ page }) => {
 
 test("published firmware integrity and rejection of incompatible cached manifests", async ({ page }) => {
   await openEditor(page, "en");
+  await page.check("#gkKeepConfig");
+  await expect(page.locator("#gkKeepConfig")).toBeChecked();
   const packageInfo = await page.evaluate(async () => {
     const { manifest, files } = await window.testTouch.loadFirmwarePackage();
-    return { version: manifest.interactionVersion, size: manifest.configSize, files: files.length };
+    const keep = await window.testTouch.uploadFiles(manifest, files.slice(), true);
+    const full = await window.testTouch.uploadFiles(manifest, files.slice(), false);
+    return { version: manifest.interactionVersion, size: manifest.configSize, files: keep.length, config: full[4].address };
   });
-  expect(packageInfo).toEqual({ version: 1, size: 45056, files: 4 });
+  expect(packageInfo).toEqual({ version: 1, size: 45056, files: 4, config: 0x310000 });
   await page.route("**/grand-koleos-touch-keyboard/manifest.json", (route) => route.fulfill({
     contentType: "application/json", body: JSON.stringify({ configSize: 4096, files: [] })
   }));

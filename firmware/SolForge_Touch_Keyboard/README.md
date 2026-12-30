@@ -45,6 +45,42 @@ arduino-cli compile --fqbn "esp32:esp32:esp32s3:USBMode=default,CDCOnBoot=cdc,Up
 
 The generated bootloader, partition table, boot app, and app binaries are published under `assets/firmware/grand-koleos-touch-keyboard/` for the browser uploader.
 
+## Wireless setup
+
+For an existing board, select **Keep board settings** in the USB uploader.
+Leave it unchecked for the first installation. Firmware updates still use USB.
+Park, open page 3 → Settings → Wireless setup, scan the Wi-Fi QR code,
+and stay connected despite the no-internet warning. If the captive portal
+doesn't open, browse to http://192.168.4.1 in Safari or Chrome. Only one
+station can connect. Setup is local HTTP over the temporary password-protected
+hotspot. Keep the QR code private. A new password is generated each session.
+
+The phone loads the current board layout. Edit shortcuts, holds, labels,
+icons, themes, display preferences and OBD choices. Open OBD on the board
+first to remember an adapter and its supported readings. Auto-connect
+only targets that adapter when opening OBD. Backups contain the layout,
+display options and reading preferences, excluding Wi-Fi credentials and
+the paired adapter address. Keep .sfkb files private. Import, undo and
+defaults change the draft until Save & apply. Discard or five minutes of
+inactivity rolls back display previews. Only the settings UI accepts input
+during setup. Exit OBD before starting Wi-Fi.
+
+Run `node scripts/build-wireless.mjs` before compiling after changes to the
+mobile editor, sensor catalog or shared USB encoder. The generated gzip
+header is checked by `node scripts/build-wireless.mjs --check`.
+The 44 KiB USB image at partition offset 0 remains intact. Three rotating
+slots at offsets 0x10000, 0x20000 and 0x30000 are reserved in the same
+unmounted data partition. Never format it as a filesystem. A verified body
+precedes its commit record. Boot selects the newest valid record matching
+the USB image. Full USB uploads create a new image identity. The checksum
+detects corruption, not hostile modifications. Use trusted backups only.
+
+Test with `npx playwright test tests/wireless.spec.js --output=test-results/wireless`
+and `python3 tests/check_touch_firmware.py test-results/wireless/*/mobile-*.bin`.
+Hardware checks still required: scan QR on Android/iOS, preview then cancel,
+save and power cycle, restore a file, verify HID and BLE after repeated
+sessions and compare free internal heap before and after each cycle.
+
 ## OBD over Bluetooth LE
 
 This build targets the capacitive ESP32-S3 board with 8 MB octal PSRAM.

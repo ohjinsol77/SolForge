@@ -23,7 +23,11 @@ static void enterObd() {
   uiDirty = true;
 }
 
-static int obdIndex(uint32_t mask, int slot) {
+static int obdIndex(uint32_t mask, int slot, bool ordered=false) {
+  if(ordered) for(auto i:obd::displayOrder) if(i<obd::count && (mask&(1UL<<i))) {
+    if(slot--==0) return i;
+    mask &= ~(1UL<<i);
+  }
   for (unsigned i=0; i<obd::count; ++i)
     if ((mask & (1UL<<i)) && slot-- == 0) return i;
   return -1;
@@ -121,7 +125,7 @@ static void drawObd() {
     obdButton(320,160,722,uiText("저장","Save"),obdDraft!=0);
   } else if (obdDrawn==Live) {
     for (int slot=0; slot<6; ++slot) {
-      int i=obdIndex(selected.load(),slot);
+      int i=obdIndex(selected.load(),slot,true);
       if (i<0) break;
       int x=slot%2*240+4,y=46+slot/2*59;
       auto fill=settingsPanel();
